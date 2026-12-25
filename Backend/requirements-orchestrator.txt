@@ -1,2 +1,3 @@
 -r requirements-base.txt
+-r requirements-ai.txt
 google-cloud-firestore>=2.19,<3

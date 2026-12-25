@@ -1,7 +1,8 @@
 # AI-Driven CDN Simulation and Intelligent Content Routing System
 
-Mumbai University final-year engineering project. **Phase 1 is ready for local review.**
-The three Python services passed local tests. Cloud deployment and live database verification remain pending.
+Mumbai University final-year engineering project. **Phase 2 is ready for local review.**
+The Phase 1 Orchestrator now supports AI-assisted routing and anomaly detection.
+Training and evaluation used synthetic data. Cloud verification remains pending.
 
 **The current development budget is ₹0.** Use local development and testing
 for now. GCP and paid API usage are planned for later stages. Review pricing and
@@ -12,6 +13,7 @@ get approval from the project owner before enabling billable services.
 - [Original project specification](docs/sources/Project.txt)
 - [Original implementation plan, version 2](docs/sources/Implementation_Plan.txt)
 - [Phase 1 review, test evidence and limitations](docs/phase-1-review.md)
+- [Phase 2 model results, routing example and limitations](docs/phase-2-review.md)
 - [Backend configuration template](Backend/.env.example)
 
 Use the implementation plan's numbering. Setup and planning precede Phase 1. At the end of each phase, stop to review the implementation and test results before starting the next phase.
@@ -31,13 +33,42 @@ GET /content/<object_id>
      Regional Origin  ---- generated content or optional GCS read
 ```
 
-The Orchestrator tries the preferred or local region first. If a request fails with an upstream server error or timeout, it can try the other eligible region. Each response includes the attempted regions and measured HTTP times. Measured durations can include any artificial delay configured at Origin.
+The Orchestrator filters unhealthy regions. Traditional routing uses geographic distance when a simulated client location is configured and otherwise starts with the preferred or local region. AI-assisted routing ranks healthy regions using weighted scores and predicted response times. Both modes can retry a failed content GET in another region. Each response includes the attempted regions and measured HTTP times. Measured durations can include any artificial delay configured at Origin.
 
 The planned Cloud Run targets are Mumbai (`asia-south1`) and Singapore (`asia-southeast1`). Frankfurt and Iowa are simulation examples only. The test regions A and B run on the same Docker host.
 
+## Run locally from VS Code
+
+Open the repository folder and start two PowerShell terminals at the repository root. The frontend currently shows the React starter page. You can check the backend separately by opening the Origin API in your browser.
+
+### Terminal 1 · Frontend
+
+```powershell
+Set-Location frontend
+npm.cmd ci
+npm.cmd run dev
+```
+
+Run `npm.cmd ci` on first setup and after dependency changes. Open the URL printed by Vite, usually [http://localhost:5173](http://localhost:5173).
+
+### Terminal 2 · Backend
+
+If you need to create the Python environment first, use the setup commands in [Run the tests](#run-the-tests). From the repository root, start the Origin service.
+
+```powershell
+Set-Location Backend
+$env:REGION = "local"
+$env:INTERNAL_SERVICE_TOKEN = "local-demo-only"
+.\.venv\Scripts\python.exe -m flask --app services.origin.app:create_app run --port 8080
+```
+
+Open [the health endpoint](http://127.0.0.1:8080/health) or [a sample CDN object](http://127.0.0.1:8080/origin/content/demo) to see the JSON response. Use `Ctrl+C` in either terminal to stop that server.
+
+For the complete Origin, Edge and Orchestrator flow, start Docker Desktop and run the [Docker integration test](#run-the-tests). It exercises caching, AI routing and failover, and removes the temporary test containers afterward.
+
 ## Run the tests
 
-From the repository root with Python 3.11 or newer, using PowerShell on Windows:
+From the repository root with Python 3.11 to 3.14, using PowerShell on Windows
 
 ```powershell
 python -m venv Backend/.venv
@@ -47,16 +78,18 @@ Backend/.venv/Scripts/python.exe -m pytest -q Backend/tests
 
 From a Linux shell, including Cloud Shell, use `python3` to create the environment and `Backend/.venv/bin/python` for the remaining commands. The Python tests use Flask test clients. They require no cloud credentials, deployed services or listening ports.
 
-With a running Docker engine, build from the repository root and test the packaged services:
+To reproduce the saved models locally, run `Backend/.venv/Scripts/python.exe Backend/ai/train_models.py`. The included bundle is ready to use. Rebuild the Orchestrator image after retraining.
+
+With a running Docker engine, build from the repository root and test the packaged services.
 
 ```sh
 docker build -t ai-cdn-origin:phase1 -f Backend/services/origin/Dockerfile Backend
 docker build -t ai-cdn-edge:phase1 -f Backend/services/edge/Dockerfile Backend
-docker build -t ai-cdn-orchestrator:phase1 -f Backend/services/orchestrator/Dockerfile Backend
+docker build -t ai-cdn-orchestrator:phase2 -f Backend/services/orchestrator/Dockerfile Backend
 python Backend/tests/docker_smoke.py
 ```
 
-The smoke test creates a temporary internal Docker network and volume, runs two Origins, two Edges and an Orchestrator, then removes the test resources. It publishes no ports. Images remain available for repeat tests. Expect successful service in region A, then B, then A again.
+The smoke test creates a temporary internal Docker network and volume, runs two Origins, two Edges and an Orchestrator, then removes the test resources. It publishes no ports. Images remain available for repeat tests. Expect traditional delivery through A, B and A, followed by AI-assisted selection of B, an anomaly alert and successful delivery through A when B stops.
 
 Optional GCS image check in PowerShell:
 
@@ -67,4 +100,4 @@ Get-Content -Raw Backend/tests/storage_smoke.py | docker run --rm --network none
 
 ## Scope
 
-The active backend lives in `Backend/modules` and `Backend/services`. AI training, the simulator, the complete REST API, Cloudflare Worker, React dashboard, Cloud Build and deployment scripts are future phases. The current `frontend/` directory contains the starter application. The empty build and deployment files are placeholders.
+The active backend lives in `Backend/modules`, `Backend/services` and `Backend/ai`. The simulator, remaining REST APIs, Cloudflare Worker, React dashboard, Cloud Build and deployment scripts are future phases. The current `frontend/` directory contains the starter application. The empty build and deployment files are placeholders.

@@ -5,5 +5,9 @@
 !services/
 !services/*/
 !services/*/app.py
+!ai/
+!ai/artifacts/
+!ai/artifacts/model_metadata.json
+!ai/artifacts/models.joblib
 **/__pycache__/
 **/*.pyc

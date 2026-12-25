@@ -6,3 +6,4 @@
 .pytest_cache/
 tests/
 *.joblib
+!ai/artifacts/models.joblib

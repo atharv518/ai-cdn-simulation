@@ -1,0 +1,61 @@
+{
+  "dataset_source": "synthetic",
+  "trained_at": "2026-12-25T10:06:28.700917+00:00",
+  "seed": 73,
+  "sklearn_version": "1.8.0",
+  "features": [
+    "latency_ms",
+    "bandwidth_mbps",
+    "packet_loss_pct",
+    "jitter_ms",
+    "cpu_load_pct",
+    "concurrent_users",
+    "content_size_mb",
+    "cache_hit",
+    "origin_delay_ms",
+    "distance_km",
+    "nominal_transfer_ms",
+    "miss_delay_ms"
+  ],
+  "train_rows": 12800,
+  "test_rows": 3200,
+  "mae_ms": 558.9549005027894,
+  "rmse_ms": 2704.383608520596,
+  "r2": 0.9661569565920963,
+  "median_absolute_error_ms": 67.59445525194096,
+  "feature_importances": {
+    "latency_ms": 0.018318583660787174,
+    "bandwidth_mbps": 0.0002345153808362382,
+    "packet_loss_pct": 0.0014212659856053464,
+    "jitter_ms": 0.0008094235103000946,
+    "cpu_load_pct": 0.03267631393798968,
+    "concurrent_users": 0.003053904223398821,
+    "content_size_mb": 0.0003883383098623744,
+    "cache_hit": 8.644988529736374e-05,
+    "origin_delay_ms": 0.011050383644342654,
+    "distance_km": 0.0032183637145701215,
+    "nominal_transfer_ms": 0.5720678008621758,
+    "miss_delay_ms": 0.35667465688483446
+  },
+  "anomaly_metrics": [
+    "response_ms",
+    "packet_loss_pct",
+    "rps",
+    "cpu_load_pct",
+    "cache_hit_ratio"
+  ],
+  "healthy_train_rows": 12800,
+  "anomaly_evaluation": {
+    "healthy_test_rows": 3200,
+    "false_positive_rate": 0.02125,
+    "injected_detection_rates": {
+      "response_ms": 1.0,
+      "packet_loss_pct": 1.0,
+      "rps": 1.0,
+      "cpu_load_pct": 1.0,
+      "cache_hit_ratio": 1.0
+    }
+  },
+  "bundle_bytes": 1573777,
+  "sha256": "bede824bd78a45d1679583a48f7d65b1d7c0a755f325e73e70abd33862abc769"
+}

@@ -33,6 +33,7 @@ def cluster(monkeypatch):
         base = f"https://origin-{region}.test"
         monkeypatch.setenv("ORIGIN_URL", base)
         nodes[region] = {"label": region.upper(), "deployment_type": "deployed",
+                         "location": {"latitude": 0, "longitude": 0 if region == "a" else 30},
                          "origin_url": base, "edge_url": f"https://edge-{region}.test"}
         clients[f"origin-{region}.test"] = origin.create_app().test_client()
         clients[f"edge-{region}.test"] = edge.create_app().test_client()
@@ -172,3 +173,81 @@ def test_content_errors_do_not_retry_or_poison_cache(cluster, monkeypatch, code)
         assert response.status_code == code
         assert len(response.json["routing"]["attempts"]) == 1
     assert cluster.api.get("/content/demo").json["cache"] == "miss"
+
+
+def test_ai_prediction_changes_actual_delivery_and_fails_over(cluster):
+    api = cluster.api
+    settings = {"algorithm": "ai_assisted", "weights": {"prediction": 1},
+                "client_location": {"latitude": 0, "longitude": 1},
+                "regional_inputs": {"a": {"bandwidth_mbps": 1, "origin_delay_ms": 5000},
+                                    "b": {"bandwidth_mbps": 100, "cache_hit": True}}}
+    preview = api.post("/api/routing/decision", json=settings).json
+    assert preview["traditional_region"] == "a"
+    assert preview["selected_region"] == "b"
+    assert api.get("/content/demo").json["edge_region"] == "a"
+    assert api.post("/api/simulation/config", headers=ADMIN, json=settings).status_code == 200
+    response = api.get("/content/other").json
+    assert response["edge_region"] == "b"
+    trace = response["routing"]
+    assert trace["algorithm"] == "ai_assisted" and not trace["failover"]
+    first, second = trace["candidates"]
+    assert first["predicted_ms"] < second["predicted_ms"]
+    assert first["score"] == first["penalties"]["prediction"]
+    assert first["measured"]["edge_probe_ms"] is not None
+    assert first["simulated"]["cache_hit"] is True and response["cache"] == "miss"
+    stored = cluster.store.append.call_args.args[1]
+    assert stored["features"] == first["features"]
+    assert stored["measured_edge_request_ms"] == trace["attempts"][0]["measured_edge_request_ms"]
+    cluster.offline.add("edge-b.test")
+    fallback = api.get("/content/other").json["routing"]
+    assert fallback["failover"] and fallback["selected_region"] == "a"
+    assert len(api.get("/api/ai/predictions").json["decision"]["candidates"]) == 1
+
+
+def test_distance_overrides_default_and_weights_change_ranking(cluster):
+    request = {"client_location": {"latitude": 0, "longitude": 29},
+               "regional_inputs": {"a": {"cpu_load_pct": 20}, "b": {"cpu_load_pct": 90}}}
+    preview = cluster.api.post("/api/routing/decision", json=request).json
+    assert preview["selected_region"] == "b"
+    assert preview["candidates"][0]["distance_km"] == pytest.approx(111.195, abs=0.01)
+    request.update(algorithm="ai_assisted", weights={"load": 1})
+    assert cluster.api.post("/api/routing/decision", json=request).json["selected_region"] == "a"
+    request["weights"] = {"distance": 1}
+    assert cluster.api.post("/api/routing/decision", json=request).json["selected_region"] == "b"
+
+
+def test_live_anomaly_feed_and_outage(cluster):
+    cluster.store.append.side_effect = TimeoutError
+    config = {"regional_inputs": {"a": {"packet_loss_pct": 9}}}
+    cluster.api.post("/api/simulation/config", headers=ADMIN, json=config)
+    assert cluster.api.get("/content/sample").status_code == 200
+    event = cluster.api.get("/api/ai/anomalies").json["events"][0]
+    assert "packet_loss_pct" in event["offending_metrics"]
+    assert "packet_loss_pct" in event["simulated_fields"]
+    assert event["region"] == "a" and event["severity"] == "critical"
+    assert cluster.store.append.call_args_list[0].args[0] == "anomalies"
+
+
+def test_missing_models_fall_back_to_traditional(cluster, tmp_path):
+    from modules.ai_prediction import Models
+    api = orchestrator.create_app(models=Models(tmp_path), telemetry=Telemetry()).test_client()
+    api.post("/api/simulation/config", headers=ADMIN, json={"algorithm": "ai_assisted"})
+    assert api.get("/api/ai/predictions").json["status"] == "not_loaded"
+    response = api.get("/content/demo").json
+    assert response["routing"]["algorithm"] == "traditional"
+    assert response["routing"]["requested_algorithm"] == "ai_assisted"
+    assert response["routing"]["observation"]["status"] == "not_loaded"
+    assert "predicted_ms" not in response["routing"]["candidates"][0]
+
+
+@pytest.mark.parametrize("bad", [
+    {"regional_inputs": {"a": {"packet_loss_pct": 11}}},
+    {"regional_inputs": {"virtual": {"cache_hit": True}}},
+    {"regional_inputs": {"a": {"cache_hit": 1}}},
+    {"weights": {"load": 0}}, {"weights": {"fake": 1}},
+    {"client_location": {"latitude": -91, "longitude": 0}},
+    {"algorithm": "random"},
+])
+def test_invalid_routing_config(cluster, bad):
+    assert cluster.api.post("/api/routing/decision", json=bad).status_code == 400
+    assert cluster.api.post("/api/simulation/config", headers=ADMIN, json=bad).status_code == 400

@@ -3,15 +3,18 @@ from time import monotonic
 
 import requests
 
+from modules.ai_prediction import Models
+from modules.anomaly_detection import Monitor
 from modules.auth import admin
 from modules.config import integer, regions, required
 from modules.failover import Failover
+from modules.routing_engine import OPTIONS, decide, location, validate_options
 from modules.service import fetch, service
 from modules.telemetry import Firestore, Telemetry
-from modules.validation import InvalidInput, body, object_id, validate_config
+from modules.validation import InvalidInput, body, object_id
 
 
-def create_app(*, telemetry=None):
+def create_app(*, telemetry=None, models=None):
     app = service("orchestrator")
     local = app.config["REGION"]
     nodes = regions(local)
@@ -27,6 +30,39 @@ def create_app(*, telemetry=None):
         integer("RECOVERY_THRESHOLD", 2, 1, 20), integer("PROBE_INTERVAL_S", 15, 1, 600),
         integer("PROBE_TIMEOUT_S", 3, 1, 15),
     )
+    for node in health.nodes.values():
+        if "location" in node:
+            location(node["location"])
+    if models is None:
+        models = Models()
+    monitor = Monitor(models, telemetry)
+
+    def active_config():
+        saved = telemetry.get_state("active_config", {})
+        try:
+            return validate_options(saved, health.nodes) if saved else {}
+        except InvalidInput:
+            # Another instance may have saved a region since retired.
+            return {}
+
+    def route(config):
+        health.refresh()
+        return decide(health.nodes, health.snapshot(), config, local, models)
+
+    @app.post("/api/routing/decision")
+    def preview():
+        inputs = body(*OPTIONS)
+        config = validate_options(inputs, health.nodes) if inputs else {}
+        return route({**active_config(), **config})
+
+    @app.get("/api/ai/predictions")
+    def predictions():
+        result = route({**active_config(), "algorithm": "ai_assisted"})
+        return {"status": models.status, "metadata": models.metadata, "decision": result}
+
+    @app.get("/api/ai/anomalies")
+    def anomalies():
+        return {"status": models.status, "scope": "instance", "events": monitor.history()}
 
     @app.get("/api/servers")
     def servers():
@@ -45,14 +81,15 @@ def create_app(*, telemetry=None):
     @app.post("/api/simulation/config")
     @admin
     def configure():
-        config = validate_config(body("preferred_region"), health.nodes)
+        changes = validate_options(body(*OPTIONS), health.nodes)
+        config = {**active_config(), **changes}
         persisted = telemetry.set_state("active_config", config)
         return {"config": config, "scope": "shared" if persisted else "instance"}
 
     @app.get("/api/simulation/config")
     @admin
     def configuration():
-        return {"config": telemetry.get_state("active_config", {})}
+        return {"config": active_config()}
 
     @app.post("/api/cache/invalidate")
     @admin
@@ -80,27 +117,31 @@ def create_app(*, telemetry=None):
     @app.get("/content/<key>")
     def content(key):
         object_id(key)
-        health.refresh()
-        config = telemetry.get_state("active_config", {})
-        preferred = config.get("preferred_region") if isinstance(config, dict) else None
-        if not isinstance(preferred, str) or preferred not in health.nodes:
-            preferred = local
+        trace = route(active_config())
         attempts = []
         result, status = {"error": "no_healthy_region"}, 503
-        for region in health.candidates(preferred):
+        selected = None
+        training = {}
+        for candidate in trace["candidates"]:
+            region = candidate["region"]
             start = monotonic()
             url = nodes[region]["edge_url"] + "/edge/content/" + key
             result, status = fetch(url, app.config["UPSTREAM_TIMEOUT_S"])
-            attempts.append({"region": region, "status": status,
-                             "measured_edge_request_ms": round((monotonic() - start) * 1000, 2)})
+            elapsed = round((monotonic() - start) * 1000, 2)
+            attempts.append({"region": region, "status": status, "measured_edge_request_ms": elapsed})
             health.observe(region, status < 500)
+            if status == 200:
+                selected = region
+                observation = monitor.observe(region, elapsed, result.get("cache") == "hit",
+                                              candidate["simulated"])
+                trace["observation"] = observation
+                training = {"features": candidate["features"], "measured_edge_request_ms": elapsed}
             if status < 500:
                 break
-        selected = attempts[-1]["region"] if status == 200 else None
-        trace = {"orchestrator_region": local, "preferred_region": preferred,
-                 "selected_region": selected, "attempts": attempts,
-                 "failover": selected is not None and selected != preferred}
-        telemetry.record("requests", {**trace, "object_id": key, "status": status,
+        excluded = all(c["region"] != trace["preferred_region"] for c in trace["candidates"])
+        trace.update(orchestrator_region=local, selected_region=selected, attempts=attempts,
+                     failover=selected is not None and (len(attempts) > 1 or excluded))
+        telemetry.record("requests", {**trace, **training, "object_id": key, "status": status,
                                       "cache": result.get("cache")})
         return {**result, "routing": trace}, status
 

@@ -10,7 +10,8 @@ def docker(*args):
 
 
 def image(service):
-    return f"ai-cdn-{service}:phase1"
+    version = "phase2" if service == "orchestrator" else "phase1"
+    return f"ai-cdn-{service}:{version}"
 
 
 # Werkzeug generates a short-lived test identity for each host. Trust only
@@ -75,7 +76,36 @@ assert requests.post(url, json={'region':expected}, timeout=6).status_code == 40
 headers = {'Authorization': 'Bearer ' + os.environ['ADMIN_API_TOKEN']}
 result = requests.post(url, json={'region':expected}, headers=headers, timeout=6)
 assert result.json()['removed'] == 1, result.text
-print('Passed for region', expected, data['routing'])
+print('Passed for region', expected, 'failover', data['routing']['failover'])
+"""
+
+CHECK_AI = """
+import os, requests
+
+url = 'https://api:8443'
+headers = {'Authorization': 'Bearer ' + os.environ['ADMIN_API_TOKEN']}
+assert requests.get(url + '/api/ai/predictions', timeout=8).json()['status'] == 'loaded'
+settings = {'algorithm': 'ai_assisted', 'weights': {'prediction': 1},
+            'regional_inputs': {'a': {'bandwidth_mbps': 1, 'origin_delay_ms': 5000},
+                                'b': {'bandwidth_mbps': 100, 'packet_loss_pct': 8}}}
+config = requests.post(url + '/api/simulation/config', headers=headers, json=settings, timeout=8)
+config.raise_for_status()
+data = requests.get(url + '/content/ai.txt', timeout=8).json()
+trace = data['routing']
+assert trace['traditional_region'] == 'a' and trace['algorithm'] == 'ai_assisted'
+assert trace['selected_region'] == data['edge_region'] == 'b' and not trace['failover']
+events = requests.get(url + '/api/ai/anomalies', timeout=8).json()['events']
+assert 'packet_loss_pct' in events[0]['offending_metrics']
+print('AI picked B over A, simulated packet loss detected, predictions in ms',
+      {c['region']: round(c['predicted_ms'], 2) for c in trace['candidates']})
+"""
+
+CHECK_FALLBACK = """
+import requests
+response = requests.get('https://api:8443/content/ai.txt', timeout=15).json()
+assert response['edge_region'] == 'a'
+assert response['routing']['algorithm'] == 'ai_assisted'
+print('AI routing served via A after stopping B')
 """
 
 
@@ -120,6 +150,9 @@ def run():
             print(docker("exec", api, "python", "-c", CHECK, "b"))
             docker("start", edges["a"])
             print(docker("exec", api, "python", "-c", CHECK, "a"))
+            print(docker("exec", api, "python", "-c", CHECK_AI))
+            docker("stop", "-t", "2", edges["b"])
+            print(docker("exec", api, "python", "-c", CHECK_FALLBACK))
         except subprocess.CalledProcessError:
             print(docker("logs", api))
             raise
