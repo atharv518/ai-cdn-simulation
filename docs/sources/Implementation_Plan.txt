@@ -1,0 +1,460 @@
+AI-DRIVEN CDN SIMULATION AND INTELLIGENT CONTENT ROUTING SYSTEM
+FINALIZED MASTER IMPLEMENTATION PLAN (v2)
+================================================================
+
+1. OVERVIEW & CORE PRINCIPLES
+-----------------------------
+Reference Specification: Project.txt (Sections 1-18)
+
+Goal:
+Build a 100% serverless, cloud-hosted, AI-driven CDN simulation and intelligent
+content routing system deployable via browser-based Google Cloud Shell within a
+target budget of ~INR 1,000/month.
+
+Core Principles:
+- 100% Serverless Cloud Architecture: No traditional VMs or local backend hosting.
+  Uses Google Cloud Run (Mumbai asia-south1 & Singapore asia-southeast1),
+  Cloudflare Workers + KV, Google Cloud Firestore, Firebase Hosting, optional
+  Google Cloud Storage, and Google Cloud Logging.
+- Strict Honesty (Real vs. Simulated): Clearly distinguish deployed GCP regions
+  from simulated regions, IP-based approximate geolocation from GPS, and measured
+  cloud telemetry from simulated network conditions.
+- Zero Decorative Controls: Every interactive control in the Simulation Lab and
+  Dashboard must mutate real backend state and affect subsequent requests.
+- Zero Hardcoded Secrets or Localhost URLs: All endpoints, PORT values, tokens,
+  and regional configurations are strictly environment-variable driven.
+- Resilient Content Serving: Content delivery (Worker -> Orchestrator -> Edge
+  -> Origin) must continue functioning even if Firestore is unavailable.
+
+
+2. FINALIZED REPOSITORY LAYOUT
+------------------------------
+CDN Simulation/
+|-- Backend/
+|   |-- modules/                      # Shared domain engines (Modules 4-10 + core)
+|   |   |-- config.py                 # 100% env-driven config (zero hardcoded localhost/secrets)
+|   |   |-- auth.py                   # Bearer auth: ADMIN_API_TOKEN & INTERNAL_SERVICE_TOKEN
+|   |   |-- validation.py             # Strict bounds & schema validation for all simulation inputs
+|   |   |-- cache_manager.py          # Thread-safe LRU + TTL cache, hit/miss/eviction counters
+|   |   |-- routing_engine.py         # Traditional vs AI-assisted weighted routing
+|   |   |-- ai_prediction.py          # Compact Random Forest Regression loader & inference
+|   |   |-- anomaly_detection.py      # Isolation Forest + StandardScaler + idle-traffic guard
+|   |   |-- simulation_engine.py      # Bounded mathematical CDN & transfer-time simulator
+|   |   |-- scenarios.py              # All 12 predefined scenarios
+|   |   |-- failover.py               # Automatic health failover, recovery & state sync
+|   |   `-- telemetry.py              # Lazy-imported Firestore (8 collections) + fallback store
+|   |-- ai/
+|   |   |-- train_models.py           # Reproducible RF + Isolation Forest training (+ --from-firestore)
+|   |   `-- artifacts/                # Compact (<2 MB) .joblib models + real MAE/RMSE/R2 metadata
+|   |-- services/
+|   |   |-- origin/                   # Flask Origin Service + Dockerfile (minimal deps, optional GCS)
+|   |   |-- edge/                     # Flask Edge Service + Dockerfile (minimal deps, LRU cache)
+|   |   `-- orchestrator/             # Flask Orchestrator Service + Dockerfile (full AI + APIs)
+|   |-- cloudbuild.yaml               # Builds all 3 images from Backend/ root build context
+|   |-- requirements-base.txt         # Minimal deps for Origin & Edge (Flask, Gunicorn, Requests)
+|   |-- requirements-orchestrator.txt # Base + scikit-learn, joblib, numpy, google-cloud-firestore
+|   |-- requirements-dev.txt          # Pytest & local test tooling (Python 3.14 compatible)
+|   |-- tests/                        # Unit, API, AI, failover, auth & Firestore-outage tests
+|   |-- scripts/
+|   |   `-- run_evaluation.py         # Comparative Traditional vs AI & scenario benchmark runner
+|   `-- .env.example
+|-- CloudflareWorker/
+|   |-- src/index.js                  # Global gateway, CF IP geo, reactive auto & KV manual failover
+|   |-- wrangler.toml                 # KV bindings, regional Orchestrator URLs, timeout config
+|   `-- tests/worker.test.mjs         # Geo header, failover, idempotency & KV sync tests
+|-- Frontend/
+|   `-- AI CDN Simulator/             # Existing React 19 + Vite 8 app
+|       |-- firebase.json             # SPA rewrites & static asset cache headers
+|       |-- .env.example              # VITE_API_BASE_URL
+|       `-- src/                      # API client, 10 pages, Recharts, inline-SVG Leaflet map
+|-- deploy/
+|   |-- deploy_gcp.sh                 # Strict staged deploy: Origin -> Edge -> Orchestrator (2 regions)
+|   |-- deploy_worker.sh              # KV setup, secrets, Orchestrator URL injection & Worker deploy
+|   |-- deploy_frontend.sh            # Quoted-path Vite build & Firebase Hosting deploy
+|   |-- firestore.rules               # Blocks direct unauthenticated client access
+|   |-- firestore.indexes.json        # Pre-declared indexes to prevent FailedPrecondition errors
+|   `-- teardown.sh                   # One-command cleanup to stop all billing
+`-- README.md                         # Architecture, Cloud Shell deploy, tests & INR 1,000/mo budget guide
+
+
+3. IMPLEMENTATION PHASES
+------------------------
+
+PHASE 1: Core Backend Architecture & Three Cloud Run Services
+Goal: Build the 3 containerized Flask services (Origin, Edge, Orchestrator) and
+foundational backend modules with zero hardcoded endpoints or credentials.
+
+1.1 Env-Driven Config, Dual Auth & Strict Validation (config.py, auth.py, validation.py)
+- Read all service URLs, Cloud Run PORT, GCP region labels (asia-south1 Mumbai
+  and asia-southeast1 Singapore as deployment_type="deployed"; Frankfurt and
+  Iowa as deployment_type="simulated"), Firestore project ID, and tokens purely
+  from environment variables.
+- Enforce dual bearer token authentication:
+  * ADMIN_API_TOKEN for dashboard/administrator endpoints.
+  * INTERNAL_SERVICE_TOKEN for Origin and Edge /admin/* endpoints so publicly
+    reachable Cloud Run URLs cannot be abused externally.
+- Validate all Simulation Lab parameters (types, numeric ranges, enums) and
+  return structured 400 Bad Request errors on invalid inputs.
+
+1.2 LRU + TTL Cache Management Engine (cache_manager.py)
+- Thread-safe OrderedDict LRU cache supporting configurable capacity (10-1,000
+  objects) and TTL (10-600 seconds).
+- Support Cold/Warm pre-warming, single-key or full invalidation, origin fallback,
+  and detailed hit, miss, eviction, and occupancy metrics.
+- Expose an explicit ephemeral_notice documenting that Cloud Run in-memory
+  caches reset on container restarts or scale-to-zero.
+
+1.3 Lightweight Origin & Edge Services (services/origin/, services/edge/)
+- Build using requirements-base.txt only (no scikit-learn or Firestore bloat)
+  for small images and fast cold starts.
+- Origin Service: Serves small, budget-safe generated payloads with optional
+  Google Cloud Storage adapter (when GCS_BUCKET_NAME is set), supports
+  configurable simulated origin delay (0-5,000 ms), and exposes /health and
+  /origin/content/<object_id>.
+- Edge Service: Wraps cache_manager.py, serves cache hits directly, falls back to
+  regional Origin on cache miss, enforces INTERNAL_SERVICE_TOKEN on admin
+  mutations, and exposes /health, /edge/content/<object_id>, /edge/stats, and
+  /edge/admin/*.
+
+1.4 Resilient, Cloud-Run-Safe Firestore Layer (telemetry.py)
+- Lazy-import google.cloud.firestore so local tests on Python 3.14 run cleanly
+  without requiring native grpcio wheels, while Cloud Run containers pin
+  python:3.11-slim.
+- Cover all 8 required Firestore collections with server-side timestamps:
+  requests, edge_metrics, routing_decisions, cache_events, anomalies,
+  failover_events, simulation_configs, simulation_runs.
+- Maintain a lightweight metrics_summary document to avoid expensive full
+  collection scans and stay within Firestore's 50k reads/day free quota.
+- Two-tier write strategy (addresses Cloud Run post-response CPU throttling):
+  * Config/experiment/failover mutations: Synchronous write before returning,
+    bounded by a 2s timeout with try/except fallback to local memory.
+  * High-frequency content serving (GET /content/<id>): Best-effort write with
+    a 500ms timeout wrapped in try/except so content delivery never fails if
+    Firestore is temporarily unavailable.
+- Shared Multi-Region State: Persist active_config, node_overrides, and
+  run_status in Firestore with a 5s in-memory TTL cache so Mumbai and Singapore
+  Orchestrators (and scaled-to-zero instances) stay synchronized.
+
+1.5 Failover & Recovery Engine (failover.py)
+- Probe regional edge/origin health with configurable failure and recovery
+  thresholds.
+- Automatically exclude unhealthy edges, reroute eligible traffic to the
+  healthy secondary region, and track failure_detected_at, recovered_at,
+  failover_time_ms, and recovery_time_ms.
+
+
+PHASE 2: AI Intelligence Layer (Random Forest & Isolation Forest)
+Goal: Train, evaluate, persist, and integrate genuine scikit-learn models into
+live routing and anomaly detection without fabricating AI outputs.
+
+2.1 Reproducible Training & Evaluation Pipeline (Backend/ai/train_models.py)
+- Generate a multi-regime synthetic network telemetry dataset incorporating
+  stochastic noise, non-linear congestion knees above 75% CPU load, burst
+  variance, and regional RTT jitter (preventing circular R2 ~ 0.999 formula
+  memorization), plus support a --from-firestore flag for retraining on real
+  collected telemetry.
+- Train compact models so artifacts stay <2 MB and load quickly on cold starts:
+  * RandomForestRegressor(n_estimators=50, max_depth=12) predicting expected
+    request latency / edge response time from base latency, bandwidth, packet
+    loss, jitter, server CPU load, concurrent users, content size, cache hit
+    flag, origin delay, and geographic distance.
+  * IsolationForest paired with a fitted StandardScaler trained on healthy
+    operational baselines to detect latency spikes, abnormal packet loss,
+    traffic surges, abnormal CPU load, and sudden cache-hit drops.
+- Evaluate on a held-out test split and save .joblib artifacts alongside honest
+  metrics (MAE, RMSE, R2, feature importances, dataset source, timestamp) in
+  Backend/ai/artifacts/model_metadata.json.
+
+2.2 Live Inference Integration (ai_prediction.py, anomaly_detection.py, routing_engine.py)
+- Load saved .joblib artifacts at Orchestrator startup (baked into the Docker
+  image); report status="not_loaded" honestly if missing.
+- Intelligent Routing Engine supports two selectable algorithms:
+  * Traditional Routing: Geographic proximity + basic health check (baseline).
+  * AI-Assisted Routing: Configurable weighted multi-factor score combining
+    network latency, available bandwidth, packet loss, jitter, server health,
+    server load, cache availability, Haversine geographic proximity, and live
+    Random Forest predicted response time.
+- Every routing response explicitly separates measured metrics (actual Cloud Run
+  RTT/health probes) from simulated parameters.
+- Anomaly Detection Engine includes an idle-traffic (0 RPS) guard so healthy
+  idle servers are never flagged as anomalies, classifies severity (low,
+  medium, high, critical), identifies offending metrics, and logs to Firestore
+  anomalies.
+
+
+PHASE 3: Interactive Simulation Engine, 12 Scenarios & Full REST API
+Goal: Build the mathematical CDN simulator, scenario library, experiment
+manager, and all 18+ Orchestrator REST endpoints.
+
+3.1 Cost-Safe, Bounded Simulation Engine (simulation_engine.py)
+- Wire all 5 Simulation Lab control groups with validated bounds:
+  * Network: Latency (0-500 ms), Bandwidth (1-100 Mbps), Packet loss (0-10%),
+    Jitter (0-100 ms), Connection timeout (1-15 s).
+  * Traffic: RPS (1-500), Concurrent users (1-1,000), Request size
+    (configurable), Content size (1-100 MB), Traffic burst multiplier (1x-10x).
+  * Cache: TTL (10-600 s), Capacity (10-1,000 objects), Initial state
+    (Cold/Warm), Invalidation, Hit/miss tracking.
+  * Server: CPU load (10-100%), Availability (Online/Offline), Artificial
+    processing delay (0-2,000 ms), Origin response delay (0-5,000 ms).
+  * Routing: Traditional vs AI-assisted, Preferred region, Routing weights,
+    Health-check thresholds, Auto/Manual failover.
+- Implement the exact transfer-time formula:
+  Transfer Time (ms) = (Content Size in Bytes * 8 / Bandwidth in Mbps) * 0.001
+  combined with network latency, bounded jitter, non-linear CPU/concurrency
+  processing delay, cache-miss origin delay, and packet-loss retransmission
+  overhead.
+- Bounded Execution: Cap discrete simulation samples per run (100-250
+  statistically representative requests scaled to configured RPS * burst *
+  concurrency) so every run completes in <1.5s within Cloud Run's 512Mi RAM
+  while accurately reporting throughput, P95 latency, cache hit ratio, and
+  failure breakdown (timeout vs offline vs packet-loss drop).
+- Pair synthetic runs with optional lightweight /health probes to deployed
+  Mumbai/Singapore Cloud Run edges, tagging measured_cloud_rtt_ms separately
+  from simulated_latency_ms.
+
+3.2 All 12 Predefined Scenarios (scenarios.py)
+1.  Normal network conditions
+2.  Low bandwidth
+3.  High latency
+4.  High packet loss
+5.  High traffic congestion
+6.  Sudden traffic spike
+7.  Cold cache
+8.  Warm cache
+9.  Origin server slowdown
+10. Regional edge failure
+11. Complete regional outage
+12. Recovery after failure
+
+3.3 Complete Orchestrator REST API (services/orchestrator/app.py)
+Required Endpoints:
+- GET  /health
+- GET  /api/metrics
+- GET  /api/servers
+- GET  /api/topology
+- POST /api/routing/decision
+- GET  /api/ai/predictions
+- GET  /api/ai/anomalies
+- GET  /api/cache/stats
+- POST /api/cache/invalidate          [admin]
+- GET  /api/simulation/config
+- POST /api/simulation/config         [admin, validated]
+- POST /api/simulation/run            [admin]
+- GET  /api/simulation/results/<id>
+- POST /api/simulation/failure        [admin]
+- POST /api/simulation/recovery       [admin]
+- POST /api/simulation/reset          [admin]
+- GET  /api/simulation/history
+- GET  /api/events
+Additional Supporting Endpoints:
+- POST /api/simulation/stop           [admin]
+- GET  /api/simulation/scenarios
+- GET/POST /api/simulation/profiles   [POST admin]
+- GET  /content/<object_id>           (live Orchestrator -> Edge -> Origin flow)
+
+Use single-field ordered Firestore queries (limit 100-200) backed by
+deploy/firestore.indexes.json to avoid FailedPrecondition errors and minimize
+Firestore reads.
+
+
+PHASE 4: Cloudflare Worker Global Gateway & KV Failover
+Goal: Implement the global edge request gateway, IP geolocation extraction,
+automatic failover, and KV-backed manual regional preferences.
+
+4.1 IP Geolocation & Transparent Attribution (CloudflareWorker/src/index.js)
+- Extract request.cf (country, city, region, latitude, longitude, timezone,
+  colo) and forward sanitized headers (X-Client-*, X-CF-Colo,
+  X-Geo-Accuracy: approximate-ip). Never claim exact GPS precision.
+
+4.2 Cold-Start-Aware Reactive Auto-Failover
+- Route directly to the preferred/nearest healthy Orchestrator (Mumbai or
+  Singapore) using a cold-start-tolerant timeout (10s default) so normal Python
+  Cloud Run cold starts (3-7s) do not trigger false failovers.
+- Strict Idempotency Rule: Automatically fail over to the secondary region on
+  5xx/timeout/network errors ONLY for safe/idempotent methods (GET, HEAD,
+  OPTIONS). Never blindly retry non-idempotent requests (POST, PUT, DELETE)
+  after dispatch.
+- Annotate failover responses with X-CDN-Failover and X-Served-Region headers.
+
+4.3 KV Manual Failover & State Synchronization
+- Store manual regional routing preferences in Cloudflare KV (CDN_ROUTING_KV).
+- Write to KV ONLY on explicit authenticated admin actions
+  (/api/failover/preference, /api/failover/restore) to preserve the 1,000 KV
+  writes/day free-tier limit.
+- Forward X-Preferred-Region and X-Failover-Mode headers on every proxied
+  request so Orchestrator responses (/api/topology, /api/servers) stay
+  synchronized with live KV preferences.
+- Include explicit metadata noting KV eventual consistency (~60s global
+  propagation).
+
+4.4 CORS & Security
+- Restrict CORS to the configured Firebase Hosting origin (and env-configured
+  dev origin), forwarding Authorization headers cleanly without exposing tokens
+  in client source code.
+
+
+PHASE 5: 10-Page React + Tailwind + Recharts + Leaflet Dashboard
+Goal: Upgrade Frontend/AI CDN Simulator/ into a responsive operational dashboard
+with zero decorative controls.
+
+5.1 Frontend Stack & Compatibility (React 19.3 + Vite 8.4)
+- Install @tailwindcss/vite + tailwindcss, recharts, leaflet, lucide-react, and
+  react-router-dom.
+- Implement a custom React-Compiler-compliant Leaflet map wrapper using inline
+  SVG L.divIcon markers (avoiding react-leaflet React 19 peer conflicts and
+  broken default PNG icons in Vite production builds).
+- Centralize all API calls in src/services/api.js using
+  import.meta.env.VITE_API_BASE_URL (no hardcoded localhost in production).
+- Store admin bearer token in sessionStorage only via an Admin Auth drawer.
+- Default auto-refresh polling interval to 15s with Pause/Resume and manual
+  Refresh controls to protect Cloud Run and Firestore free quotas.
+
+5.2 All 10 Required Dashboard Pages
+1.  Overview Dashboard:
+    9 KPIs (Total Requests, Avg Latency, P95 Latency, Throughput, Cache Hit
+    Ratio, Origin Requests, Active Edge Servers, Failed Requests, Regional
+    Health) + Real GCP vs Simulated regional status cards.
+2.  Global Network Topology:
+    Interactive Leaflet + OpenStreetMap view clearly distinguishing (a) client
+    estimated IP location (with non-GPS disclaimer), (b) Cloudflare data center
+    (colo), (c) actual deployed GCP regions (Mumbai, Singapore), (d) simulated
+    edge nodes (Frankfurt, Iowa), plus routing paths, latency, health, and
+    failover events.
+3.  Live Monitoring:
+    Controlled-interval live metrics, server CPU/load/health gauges, and an
+    interactive live GET /content/<id> trace tester.
+4.  Intelligent Routing:
+    Interactive Traditional vs AI-assisted routing decision tester, editable
+    routing weights, score breakdown, and Measured vs Simulated tags.
+5.  AI Analytics:
+    Random Forest evaluation metrics (MAE, RMSE, R2), feature importance chart,
+    predicted vs actual latency charts, dataset provenance note, and Isolation
+    Forest anomaly feed with severity filters.
+6.  Cache Management:
+    Per-edge hit/miss/eviction stats, LRU capacity bar, TTL view, Cold/Warm
+    toggle, authenticated Cache Invalidation button, and explicit Cloud Run
+    ephemeral in-memory cache notice.
+7.  Simulation Lab:
+    Interactive controls for all 5 variable groups (Network, Traffic, Cache,
+    Server, Routing), 12 predefined scenarios selector, profile save/load,
+    Run/Stop/Reset buttons, experiment status, and immediate real-time readout
+    (including clear timeout vs offline failure breakdown).
+8.  Failover Management:
+    Authenticated admin controls for automatic vs manual failover, primary/
+    secondary region switcher (Cloudflare KV + eventual consistency notice),
+    restore previous preference, failure/recovery injection, and failover
+    history table.
+9.  Performance Analysis:
+    Recharts benchmark comparisons for all 6 required scenarios (Traditional vs
+    AI routing, Cold vs Warm cache, Normal vs Heavy traffic, Normal vs Low
+    bandwidth, Normal vs Unstable network, Normal vs Regional failure) backed by
+    real experiment data and labeled Simulated vs Measured.
+10. Event & Experiment History:
+    Saved simulation_configs, past simulation_runs, multi-run side-by-side
+    comparison view, and unified system/anomaly/failover event log.
+
+
+PHASE 6: Cloud Shell Deployment Suite, Cost Controls & Documentation
+Goal: Make multi-region serverless deployment 100% reproducible from browser-
+based Google Cloud Shell while staying within the ~INR 1,000/month budget.
+
+6.1 Root-Context Dockerfiles & Cloud Build (Backend/cloudbuild.yaml)
+- Pin python:3.11-slim, non-root user, Gunicorn listening on $PORT.
+- Separate Dockerfiles for origin, edge, and orchestrator built with Backend/
+  as the root build context so Backend/modules/ is shared cleanly across all 3
+  services.
+
+6.2 Strict 5-Stage Cloud Shell Deployment Scripts (deploy/)
+- deploy_gcp.sh (strict sequential dependency order):
+  Stage 1: Deploy Origin in asia-south1 (Mumbai) and asia-southeast1 (Singapore).
+  Stage 2: Deploy Edge in both regions, injecting regional Origin URLs.
+  Stage 3: Deploy Orchestrator in both regions, injecting all Edge & Origin URLs.
+  Enforce budget flags on all Cloud Run services:
+  --min-instances=0, --max-instances=2, --cpu=1, --memory=512Mi,
+  --concurrency=80, --timeout=60.
+  Deploy firestore.rules and firestore.indexes.json.
+- deploy_worker.sh:
+  Stage 4: Create/bind Cloudflare KV namespace, set ADMIN_API_TOKEN secret,
+  inject Mumbai & Singapore Orchestrator URLs, deploy Worker via wrangler.
+- deploy_frontend.sh:
+  Stage 5: Quote "Frontend/AI CDN Simulator" paths, set VITE_API_BASE_URL to the
+  deployed Worker URL, run npm run build, and deploy to Firebase Hosting.
+- teardown.sh:
+  Cleanly delete Cloud Run services and stop recurring charges.
+
+6.3 Root README.md
+- Full architecture diagram and request lifecycle.
+- Complete browser-based Google Cloud Shell deployment walkthrough.
+- Testing and evaluation instructions.
+- Budget & Cost-Control Guide (~INR 1,000/month): GCP billing budget & alerts
+  at 50%/80%/100%, monitoring egress/Firestore/KV quotas, keeping test payloads
+  small, and explicit disclaimer that free tiers and budget caps are not
+  guaranteed without active monitoring.
+
+
+PHASE 7: Automated Verification, Comparative Evaluation & Quality Audit
+Goal: Verify every module, API, formula, AI model, UI build, and Section 18 rule.
+
+7.1 Backend Test Suite (pytest)
+- Unit tests: LRU/TTL cache, transfer-time formula (including extreme timeout
+  cases), strict input validation, ADMIN_API_TOKEN / INTERNAL_SERVICE_TOKEN auth
+  enforcement, Traditional vs AI routing scores, failover/recovery transitions,
+  and Firestore outage resilience (content serving succeeds when Firestore fails).
+- AI tests: .joblib loading, Random Forest prediction accuracy & variance,
+  Isolation Forest anomaly detection + idle (0 RPS) non-anomaly guard.
+- API integration tests: All 18+ REST endpoints, all 12 predefined scenarios,
+  profile save/load, run/stop/reset, and end-to-end Orchestrator -> Edge ->
+  Origin content serving.
+
+7.2 Cloudflare Worker Tests
+- Verify IP geolocation header forwarding, geo-routing, reactive GET failover,
+  strict non-retry on POST, KV manual preference override/restore, and
+  X-Preferred-Region propagation.
+
+7.3 Frontend Verification
+- Run npm run lint (including React Compiler checks) and npm run build in
+  "Frontend/AI CDN Simulator" with zero errors.
+- Audit all 10 pages to confirm zero decorative controls, zero hardcoded
+  localhost endpoints, and clear Simulated vs Measured / Real GCP vs Simulated
+  Region labels.
+
+7.4 Comparative Evaluation Script (Backend/scripts/run_evaluation.py)
+- Run identical workloads comparing Traditional vs AI-assisted routing across
+  key scenarios and output a reproducible JSON/Markdown report covering:
+  average latency, P95 latency, throughput, cache hit ratio, origin requests,
+  request failure rate, AI prediction performance (MAE/RMSE/R2), anomaly
+  detection performance, failover time, and recovery time.
+
+
+4. SUMMARY OF 10 INCORPORATED ENGINEERING FIXES
+----------------------------------------------
+1. Multi-Region & Scale-to-Zero State Sync: Active simulation config, node
+   overrides, and run status persist in Firestore (5s local TTL cache) instead
+   of process-local memory alone.
+2. Root Docker Build Context: Backend/cloudbuild.yaml builds from Backend/ root
+   so all 3 services share Backend/modules/, with lean requirements-base.txt for
+   Origin and Edge.
+3. Cloud Run Post-Response CPU Throttling: Config/experiment mutations write
+   synchronously (2s timeout + fallback); high-frequency content serving writes
+   best-effort (500ms timeout + fallback).
+4. Cold-Start-Safe Failover Timeout: Compact (<2 MB) AI models + 10s default
+   Worker primary timeout prevent normal 3-7s Python cold starts from causing
+   false failovers.
+5. Strict 5-Stage Deployment Order: Origin -> Edge -> Orchestrator -> Worker ->
+   Firebase Frontend prevents missing URL dependencies.
+6. Firestore Index & Quota Protection: Single-field ordered queries +
+   firestore.indexes.json + metrics_summary doc + 15s default dashboard polling
+   protect the 50k reads/day free quota.
+7. Cloudflare KV Write Quota & State Sync: Write to KV only on explicit manual
+   failover admin actions (preserving 1,000 writes/day free limit) and forward
+   X-Preferred-Region / X-Failover-Mode headers to Orchestrators.
+8. Python 3.14 Local vs 3.11 Cloud Run Compatibility: Lazy-import
+   google.cloud.firestore in telemetry.py so local pytest runs cleanly without
+   native grpcio wheels while containers pin python:3.11-slim.
+9. Non-Circular AI Training & Idle Guard: Stochastic noise + non-linear load
+   knees (>75% CPU) prevent fake R2 ~ 0.999 scores; 0 RPS guard prevents idle
+   servers from being flagged as anomalies.
+10. Bounded Simulation Workload & Vite/Leaflet/Security Hardening: Bounded
+    100-250 sample execution (<1.5s), explicit timeout failure reporting,
+    inline-SVG Leaflet markers for Vite builds, React-Compiler-safe hooks, and
+    INTERNAL_SERVICE_TOKEN on Origin/Edge admin endpoints.

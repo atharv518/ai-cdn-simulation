@@ -1,0 +1,513 @@
+# Project: AI-Driven CDN Simulation and Intelligent Content Routing System
+
+## 1. Project Objective
+
+Develop a cloud-hosted, AI-driven Content Delivery Network (CDN) simulation and intelligent content routing system.
+
+The system must simulate a geographically distributed CDN, monitor network conditions, intelligently select the most suitable edge server, optimize content delivery, detect network anomalies, and automatically recover from regional failures.
+
+The entire application must be deployed in the cloud using a serverless architecture. Do not require traditional virtual machines or locally hosted servers.
+
+The project must include an interactive Simulation Lab that allows administrators to manipulate network, traffic, cache, and server variables at runtime and observe how the CDN responds under different conditions.
+
+## 2. Technology Stack and Cloud Architecture
+
+### Cloud infrastructure
+
+Use the following technologies:
+
+- Google Cloud Run: Host Python Flask backend services as serverless containers.
+- Cloudflare Workers: Global request gateway, geolocation-based routing, health checking, and failover.
+- Cloudflare KV: Store manual regional routing preferences.
+- Google Cloud Firestore: Store request logs, telemetry, simulation configurations, routing decisions, and experiment results.
+- Firebase Hosting: Host the frontend dashboard.
+- Google Cloud Storage: Optional storage for original content and replicated content.
+- Google Cloud Logging: Application and operational logs.
+
+### Initial geographical deployment
+
+Deploy two genuine regional environments:
+
+1. Mumbai, India — GCP region `asia-south1`.
+2. Singapore — GCP region `asia-southeast1`.
+
+Each region should have:
+- An origin service.
+- An edge CDN service.
+- An orchestrator service.
+
+Additional geographical regions such as Frankfurt and Iowa may be added later.
+
+Do not represent simulated regions as physically deployed cloud infrastructure. Clearly distinguish actual deployment locations from simulated locations in the dashboard.
+
+### Cloud architecture flow
+
+Global Users → Cloudflare Worker → Regional Orchestrator → Selected Edge Server → Origin Server when required.
+
+The React dashboard communicates with the backend through the Cloudflare Worker API.
+
+The CDN content-serving path must continue to operate when the telemetry database is temporarily unavailable.
+
+## 3. Backend Architecture
+
+Use Python and Flask for backend services.
+
+Organize the backend into independent modules:
+
+1. Origin Server
+2. Regional Edge Servers
+3. CDN Orchestrator
+4. Intelligent Routing Engine
+5. AI Prediction Engine
+6. Anomaly Detection Engine
+7. Cache Management Engine
+8. Simulation Engine
+9. Telemetry and Analytics Engine
+10. Failover and Recovery Engine
+
+Use environment variables for all service URLs and deployment-specific configuration.
+
+Do not hardcode localhost URLs, credentials, service endpoints, or regional settings.
+
+All Flask applications must support Cloud Run's injected PORT environment variable.
+
+Use production-compatible startup configuration and Dockerfiles.
+
+## 4. Intelligent Content Routing
+
+Implement intelligent routing using:
+
+- Network latency.
+- Available bandwidth.
+- Packet loss.
+- Jitter.
+- Edge server health.
+- Server load.
+- Cache availability.
+- Geographic proximity.
+- AI-predicted response time.
+
+Implement a traditional routing method for comparison.
+
+Implement a weighted routing score and Random Forest Regression for latency/performance prediction.
+
+The routing engine should select the healthiest and most suitable edge server based on actual measurements and simulation conditions.
+
+Clearly distinguish measured values from artificially injected simulation values.
+
+## 5. AI-Based Network Intelligence
+
+### Random Forest Regression
+
+Use Random Forest Regression to predict:
+- Expected request latency.
+- Expected edge-server response time.
+- Network performance under changing conditions.
+
+Train and evaluate the model using collected or generated training data.
+
+Store model artifacts safely and load them during inference.
+
+### Isolation Forest
+
+Use Isolation Forest to detect:
+- Unusual latency spikes.
+- Abnormal packet loss.
+- Unusual traffic surges.
+- Abnormal server load.
+- Unexpected changes in cache performance.
+
+Display detected anomalies and their severity in the dashboard.
+
+Do not claim AI functionality is operational until the trained models are actually integrated into the routing and monitoring workflows.
+
+## 6. Interactive Simulation Lab
+
+Create a dedicated Simulation Lab page where administrators can manipulate CDN variables without editing source code or redeploying the application.
+
+### A. Network simulation variables
+
+- Latency: 0–500 ms.
+- Bandwidth: 1–100 Mbps.
+- Packet loss: 0–10%.
+- Jitter: 0–100 ms.
+- Connection timeout: 1–15 seconds.
+
+### B. Traffic simulation variables
+
+- Requests per second: 1–500.
+- Concurrent users: 1–1,000.
+- Request size: configurable.
+- Content size: 1–100 MB.
+- Traffic burst multiplier: 1x–10x.
+
+### C. Cache simulation variables
+
+- Cache TTL: 10–600 seconds.
+- Cache capacity: 10–1,000 objects.
+- Initial cache state: Cold or Warm.
+- Cache invalidation.
+- Cache hit and miss tracking.
+
+### D. Server simulation variables
+
+- CPU load: 10–100%.
+- Server availability: Online or Offline.
+- Artificial processing delay: 0–2,000 ms.
+- Origin response delay: 0–5,000 ms.
+
+### E. Routing simulation variables
+
+- Traditional routing.
+- AI-assisted routing.
+- Preferred region selection.
+- Routing weights.
+- Health-check thresholds.
+- Automatic and manual failover.
+
+All controls must be interactive and connected to actual backend simulation logic.
+
+Changing a variable must update the simulation configuration and affect subsequent simulation requests.
+
+Do not create decorative controls that do not influence the backend.
+
+## 7. Simulation Engine
+
+Develop a dedicated simulation engine that models network and CDN behavior.
+
+It must support:
+
+- Artificial latency injection.
+- Bandwidth limitation modelling.
+- Packet-loss and retransmission modelling.
+- Jitter modelling.
+- Traffic generation.
+- Concurrent request simulation.
+- Server load simulation.
+- Cache hit/miss simulation.
+- Origin response delay.
+- Edge server failure.
+- Regional outage.
+- Server recovery.
+
+Use mathematically consistent transfer-time calculations.
+
+For example:
+
+Transfer Time (ms) = (Content Size in Bytes × 8 / Bandwidth in Mbps) × 0.001
+
+The simulation must account for latency, transfer time, processing delay, and applicable retransmission overhead.
+
+Simulation parameters must not be confused with actual Google Cloud network properties.
+
+Use controlled simulation workloads to avoid unexpected cloud costs.
+
+## 8. Simulation Experiment Management
+
+Allow administrators to:
+
+- Create simulation configurations.
+- Save experiment profiles.
+- Run experiments.
+- Stop experiments.
+- Reset simulation conditions.
+- View previous experiment results.
+- Compare different experiments.
+
+Provide predefined scenarios:
+
+1. Normal network conditions.
+2. Low bandwidth.
+3. High latency.
+4. High packet loss.
+5. High traffic congestion.
+6. Sudden traffic spike.
+7. Cold cache.
+8. Warm cache.
+9. Origin server slowdown.
+10. Regional edge failure.
+11. Complete regional outage.
+12. Recovery after failure.
+
+## 9. Cache Management
+
+Implement edge caching with:
+
+- Cache hit and miss tracking.
+- TTL-based expiration.
+- Configurable cache capacity.
+- Cache invalidation.
+- Cache statistics.
+- Origin fallback.
+
+Use an appropriate cache eviction strategy, such as LRU, when capacity is exceeded.
+
+Clearly document that Cloud Run in-memory caches are ephemeral and may be lost when an instance restarts or scales down.
+
+## 10. Geographic Tracking and Global Routing
+
+Use Cloudflare IP geolocation to identify approximate client locations.
+
+Collect only the necessary information:
+
+- Country.
+- City.
+- Region.
+- Approximate latitude and longitude.
+- Timezone.
+- Cloudflare data-center code.
+
+Clearly distinguish:
+1. Client's estimated geographical location.
+2. Cloudflare data-center location.
+3. Actual GCP deployment region.
+4. Selected edge server.
+
+Use Leaflet and OpenStreetMap to create an interactive global CDN topology map.
+
+Display:
+- Users and their approximate locations.
+- Actual deployed edge locations.
+- Simulated edge locations.
+- Request routing paths.
+- Server health.
+- Network latency.
+- Failover events.
+
+Do not claim IP-based geolocation is exact GPS positioning.
+
+## 11. Fault Tolerance and Failover
+
+Implement both automatic and manual failover.
+
+### Automatic failover
+
+- Monitor regional service health.
+- Detect unavailable edge services.
+- Exclude unhealthy servers from routing.
+- Route eligible requests to the secondary region.
+- Track failure and recovery times.
+- Restore healthy servers after recovery checks.
+
+### Manual failover
+
+Provide an authenticated administrator interface to:
+
+- Select the preferred region.
+- Switch primary and secondary regions.
+- Restore the previous routing preference.
+- View failover history.
+
+Use Cloudflare KV for regional preference storage, taking its eventual consistency into account.
+
+Never blindly retry non-idempotent operations.
+
+## 12. Dashboard Design
+
+Develop a professional, responsive dashboard using React, Tailwind CSS, and Recharts.
+
+Include these pages:
+
+1. Overview Dashboard.
+2. Global Network Topology.
+3. Live Monitoring.
+4. Intelligent Routing.
+5. AI Analytics.
+6. Cache Management.
+7. Simulation Lab.
+8. Failover Management.
+9. Performance Analysis.
+10. Event and Experiment History.
+
+### Overview metrics
+
+Display:
+- Total requests.
+- Average latency.
+- P95 latency.
+- Throughput.
+- Cache hit ratio.
+- Origin requests.
+- Active edge servers.
+- Failed requests.
+- Regional health.
+
+### Simulation Lab
+
+Display:
+- Adjustable simulation controls.
+- Selected routing algorithm.
+- Selected client region.
+- Current network conditions.
+- Experiment status.
+- Real-time performance results.
+
+### Performance Analysis
+
+Provide charts comparing:
+- Traditional routing vs AI-assisted routing.
+- Cold cache vs warm cache.
+- Normal traffic vs heavy traffic.
+- Normal bandwidth vs low bandwidth.
+- Normal network vs unstable network.
+- Normal operation vs regional failure.
+
+Label illustrative and simulated results accurately.
+
+## 13. Database Design
+
+Use Firestore collections:
+
+- `requests`
+- `edge_metrics`
+- `routing_decisions`
+- `cache_events`
+- `anomalies`
+- `failover_events`
+- `simulation_configs`
+- `simulation_runs`
+
+Store timestamps, regional information, routing decisions, measurements, and experiment results.
+
+Use server-side timestamps.
+
+Protect database access using IAM and appropriate authentication.
+
+Avoid unnecessary writes and excessive telemetry collection.
+
+The CDN content-serving path must not depend on successful database writes.
+
+## 14. API Design
+
+Implement these APIs:
+
+- `GET /health`
+- `GET /api/metrics`
+- `GET /api/servers`
+- `GET /api/topology`
+- `POST /api/routing/decision`
+- `GET /api/ai/predictions`
+- `GET /api/ai/anomalies`
+- `GET /api/cache/stats`
+- `POST /api/cache/invalidate`
+- `POST /api/simulation/config`
+- `GET /api/simulation/config`
+- `POST /api/simulation/run`
+- `GET /api/simulation/results/<id>`
+- `POST /api/simulation/failure`
+- `POST /api/simulation/recovery`
+- `POST /api/simulation/reset`
+- `GET /api/simulation/history`
+- `GET /api/events`
+
+Protect administrative and simulation endpoints with authentication and authorization.
+
+Validate all user-controlled simulation values.
+
+## 15. Cloud Deployment and Cost Constraints
+
+The target budget is approximately ₹1,000 per month.
+
+Prioritize:
+- Cloud Run scale-to-zero.
+- Minimum instances set to zero.
+- Configurable maximum instances.
+- Low-resource container configurations.
+- Cloudflare Workers Free initially.
+- Firestore free quota where eligible.
+- Firebase Hosting.
+- Small test content.
+- Controlled simulation traffic.
+- Minimal application logging.
+
+Use billing alerts and monitor actual network egress.
+
+Do not promise that all deployments will be free or that the budget is guaranteed.
+
+Avoid unnecessary services, always-on compute, managed databases with high fixed costs, and expensive global load balancers.
+
+Provide clear instructions for controlling and monitoring costs.
+
+## 16. Development and Deployment Requirements
+
+Work from the existing Python CDN project rather than replacing it without analysis.
+
+First inspect the existing source files and identify:
+- Existing features.
+- Missing functionality.
+- Hardcoded localhost dependencies.
+- Deployment incompatibilities.
+- Missing AI modules.
+- Missing simulation controls.
+
+Then implement changes incrementally.
+
+Provide:
+- Updated backend source code.
+- Updated frontend source code.
+- Dockerfiles.
+- `requirements.txt`.
+- Environment configuration templates.
+- Cloudflare Worker source code.
+- Firestore integration.
+- Cloud Run deployment scripts.
+- Firebase Hosting configuration.
+- README with complete deployment instructions.
+- Testing instructions.
+- Cost-control instructions.
+
+All deployments must be possible through browser-based Google Cloud Shell.
+
+Do not require local VM hosting or local backend execution.
+
+## 17. Testing and Evaluation
+
+Test the system under different network conditions.
+
+Evaluate:
+- Average latency.
+- P95 latency.
+- Throughput.
+- Cache hit ratio.
+- Origin requests.
+- Request failure rate.
+- AI prediction performance.
+- Anomaly detection performance.
+- Failover time.
+- Recovery time.
+
+Compare traditional routing with AI-assisted routing under identical workloads.
+
+Use actual measurements from deployed services where possible and clearly label simulated measurements.
+
+Generate experiment reports and charts.
+
+## 18. Important Implementation Rules
+
+- Do not fabricate cloud endpoints, geographic deployments, performance measurements, or AI results.
+- Do not use localhost for communication between deployed services.
+- Do not expose API keys, credentials, or administrator tokens.
+- Do not claim simulated network conditions are actual physical network conditions.
+- Do not use decorative controls in place of functional backend features.
+- Do not introduce unnecessary paid cloud services.
+- Do not exceed the intended testing budget through uncontrolled load generation.
+- Keep the project modular, documented, testable, and suitable for academic demonstration.
+
+## Final Deliverable
+
+Produce a complete, cloud-deployable, serverless CDN simulation and intelligent content routing system with:
+
+1. Two actual international GCP regions.
+2. Cloudflare global routing and failover.
+3. AI-based routing and anomaly detection.
+4. Interactive Simulation Lab.
+5. Configurable network and traffic conditions.
+6. Edge caching and cache analytics.
+7. Global geographical visualization.
+8. Automatic and manual fault tolerance.
+9. Firestore telemetry and experiment history.
+10. A professional React dashboard.
+11. Complete Cloud Shell deployment instructions.
+12. Budget monitoring and cost controls.
+
+Implement and test each module instead of merely describing the architecture.

@@ -1,0 +1,2 @@
+-r requirements-base.txt
+google-cloud-firestore>=2.19,<3

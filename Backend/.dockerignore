@@ -1,0 +1,9 @@
+*
+!requirements-*.txt
+!modules/
+!modules/*.py
+!services/
+!services/*/
+!services/*/app.py
+**/__pycache__/
+**/*.pyc
