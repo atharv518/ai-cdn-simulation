@@ -72,7 +72,7 @@ From the repository root with Python 3.11 to 3.14, using PowerShell on Windows
 
 ```powershell
 python -m venv Backend/.venv
-Backend/.venv/Scripts/python.exe -m pip install -r Backend/requirements-dev.txt
+Backend/.venv/Scripts/python.exe -m pip install -r Backend/requirements.txt
 Backend/.venv/Scripts/python.exe -m pytest -q Backend/tests
 ```
 

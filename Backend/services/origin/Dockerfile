@@ -1,8 +1,8 @@
 FROM python:3.11-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
-COPY requirements-base.txt ./
-RUN pip install --no-cache-dir -r requirements-base.txt
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
 ARG ENABLE_GCS=false
 RUN if [ "$ENABLE_GCS" = true ]; then pip install --no-cache-dir "google-cloud-storage>=3,<4"; fi
 COPY modules/ modules/

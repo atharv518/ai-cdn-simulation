@@ -1,3 +1,0 @@
--r requirements-base.txt
--r requirements-ai.txt
-pytest>=9,<10

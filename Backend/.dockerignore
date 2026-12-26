@@ -1,5 +1,5 @@
 *
-!requirements-*.txt
+!requirements.txt
 !modules/
 !modules/*.py
 !services/
