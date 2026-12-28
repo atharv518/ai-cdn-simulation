@@ -1,16 +1,14 @@
-# React + Vite
+# Edgeflow dashboard
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Use the [one-terminal launcher](../README.md#run-locally-from-vs-code) to start the React app and the local CDN together. It sets the public gateway URL and prints a temporary admin token.
 
-Currently, two official plugins are available:
+## Separate development processes
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+1. From Backend, run `.\.venv\Scripts\python.exe -m scripts.gateway_demo --serve --sample`.
+2. Set VITE_API_BASE_URL in frontend/.env.local to the printed gateway origin. The gateway uses an ephemeral port, so update the URL after a restart.
+3. From frontend, run `npm.cmd ci` on first setup and `npm.cmd run dev -- --strictPort` to start Vite. The gateway allows the configured development origin. Open the URL printed by Vite.
+4. Select Admin access and enter the token from the gateway terminal. Never add admin credentials to Vite configuration. End the session before restarting the demo.
 
-## React Compiler
+API calls use src/services/api.js. If VITE_API_BASE_URL is blank, requests use the page origin. The default Leaflet layer uses bundled Natural Earth data. If you already have local OpenStreetMap raster tiles, set VITE_OSM_TILE_PATH to a same-origin template such as /tiles/{z}/{x}/{y}.png and supply the files under public/tiles. No online tile server is configured.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+Run `npm.cmd run lint` and `npm.cmd run build` in this directory. The [Phase 5 review](../docs/phase-5-review.md) covers browser testing and data interpretation.

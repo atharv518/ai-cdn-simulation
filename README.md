@@ -1,6 +1,7 @@
 # AI-Driven CDN Simulation and Intelligent Content Routing System
 
-Mumbai University final-year engineering project. **Phase 4 is ready for local review.**
+Mumbai University final-year engineering project. **Phase 5 is ready for local review.**
+The [ten-page dashboard](#run-locally-from-vs-code) runs with the full local stack.
 The gateway selects a regional Orchestrator and supports automatic failover and manual preferences.
 The Orchestrator supports AI-assisted routing, anomaly detection and 12 bounded simulation scenarios.
 Training and evaluation used synthetic data. Cloud verification remains pending.
@@ -17,6 +18,7 @@ get approval from the project owner before enabling billable services.
 - [Phase 2 model results, routing example and limitations](docs/phase-2-review.md)
 - [Phase 3 experiments, API examples and test results](docs/phase-3-review.md)
 - [Phase 4 gateway, failover controls and local test results](docs/phase-4-review.md)
+- [Phase 5 dashboard, lab walkthrough and test results](docs/phase-5-review.md)
 - [Credentials and configuration by phase](docs/credentials.md)
 - [Backend configuration template](Backend/.env.example)
 
@@ -25,7 +27,7 @@ Use the implementation plan's numbering. Setup and planning precede Phase 1. At 
 ## What runs today
 
 ```text
-GET /content/<object_id>
+React dashboard or GET /content/<object_id>
            |
      Worker gateway ---- approximate location / manual KV preference
            |
@@ -82,19 +84,36 @@ The demo calls the Orchestrator in-process and prints simulated latency, cache h
 
 ## Run locally from VS Code
 
-Open the repository folder and start two PowerShell terminals at the repository root. The frontend currently shows the React starter page. You can check the backend separately by opening the Origin API in your browser.
+Use Node.js 24 and the Python environment from [Run the tests](#run-the-tests). On a fresh checkout, install frontend dependencies once with `npm.cmd ci --prefix frontend`. The existing workspace already has them.
 
-### Terminal 1 · Frontend
+Run these commands in one PowerShell terminal from the repository root.
 
 ```powershell
-Set-Location frontend
-npm.cmd ci
-npm.cmd run dev
+Push-Location Backend
+.\.venv\Scripts\python.exe -m scripts.gateway_demo --dashboard --sample
+Pop-Location
 ```
 
-Run `npm.cmd ci` on first setup and after dependency changes. Open the URL printed by Vite, usually [http://localhost:5173](http://localhost:5173).
+Open [the dashboard](http://localhost:5173) when Vite is ready. Select **Admin access** and paste the temporary token printed by the launcher to unlock the lab, cache changes, failover controls and history. Leave this terminal running while exploring. Press Ctrl+C to stop all local services. Use **End admin session** before reconnecting to a restarted demo.
 
-### Terminal 2 · Backend
+The launcher sets the gateway URL automatically. It uses loopback ports, in-memory stores and synthetic Mumbai location metadata. The optional `--sample` flag sends 24 real local requests to populate traffic charts. Omit it for an empty instance. No cloud account, Docker, paid API, external map server or permanent credentials are needed for the dashboard.
+
+### Dashboard checks
+
+From the repository root, use an installed Chrome browser for the automated production-build test. Set `$env:TEST_BROWSER = "msedge"` for an installed Edge browser instead.
+
+```powershell
+npm.cmd run lint --prefix frontend
+npm.cmd run build --prefix frontend
+node --test CloudflareWorker/tests/worker.test.mjs
+Push-Location Backend
+.\.venv\Scripts\python.exe -m scripts.gateway_demo --browser-test
+Pop-Location
+```
+
+The browser test builds into a temporary folder and runs a separate local stack. It exercises all ten routes and saves desktop and mobile screenshots in `frontend/test-results/`. For separate IDE processes see [frontend configuration](frontend/README.md).
+
+### Standalone Origin service
 
 If you need to create the Python environment first, use the setup commands in [Run the tests](#run-the-tests). From the repository root, start the Origin service.
 
@@ -130,7 +149,7 @@ With a running Docker engine, build from the repository root and test the packag
 ```sh
 docker build -t ai-cdn-origin:phase1 -f Backend/services/origin/Dockerfile Backend
 docker build -t ai-cdn-edge:phase1 -f Backend/services/edge/Dockerfile Backend
-docker build -t ai-cdn-orchestrator:phase4 -f Backend/services/orchestrator/Dockerfile Backend
+docker build -t ai-cdn-orchestrator:phase5 -f Backend/services/orchestrator/Dockerfile Backend
 python Backend/tests/docker_smoke.py
 ```
 
@@ -145,4 +164,4 @@ Get-Content -Raw Backend/tests/storage_smoke.py | docker run --rm --network none
 
 ## Scope
 
-The active backend lives in `Backend/modules`, `Backend/services` and `Backend/ai`. The simulator and REST APIs run in the Orchestrator. The gateway lives in `CloudflareWorker/src/index.js`. The React dashboard, Cloud Build and deployment scripts remain future phases. The current `frontend/` directory contains the starter application.
+The active backend lives in `Backend/modules`, `Backend/services` and `Backend/ai`. The simulator and REST APIs run in the Orchestrator. The gateway lives in `CloudflareWorker/src/index.js`. The dashboard lives in `frontend/src`. Cloud Build and deployment scripts remain future phases.

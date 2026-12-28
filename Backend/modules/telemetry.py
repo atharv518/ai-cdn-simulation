@@ -3,6 +3,7 @@ from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from datetime import datetime, timezone
+from math import ceil
 from threading import BoundedSemaphore, Lock
 from time import monotonic
 
@@ -62,7 +63,9 @@ class Telemetry:
         self._state = {}
         self._events = deque(maxlen=200)
         self._runs = deque(maxlen=100)
-        self._counts = Counter(requests=0, failures=0, cache_hits=0)
+        self._samples = deque(maxlen=200)
+        self._seconds = Counter()
+        self._counts = Counter(requests=0, failures=0, cache_hits=0, origin_requests=0)
         self._lock = Lock()
         self._pool = ThreadPoolExecutor(max_workers=4)
         self._slots = BoundedSemaphore(4)
@@ -95,6 +98,19 @@ class Telemetry:
                                  "timestamp": datetime.now(timezone.utc).isoformat()})
             if collection == "simulation_runs":
                 self._runs.append(self._events[-1])
+            if collection == "requests":
+                second = int(self._clock())
+                self._seconds[second] += 1
+                for expired in [s for s in self._seconds if s <= second - 60]:
+                    del self._seconds[expired]
+                self._counts["origin_requests"] += int(data.get("cache") == "miss")
+                region = data.get("selected_region")
+                prediction = next((c.get("predicted_ms") for c in data.get("candidates", [])
+                                   if c["region"] == region), None)
+                self._samples.append({"time": self._events[-1]["timestamp"], "region": region,
+                                      "latency": data.get("measured_edge_request_ms"),
+                                      "prediction": prediction, "cache": data.get("cache"),
+                                      "status": data["status"]})
             self._counts.update(counts)
         ok, _ = self._call("append", collection, data, counts,
                            timeout=0.5 if collection == "requests" else 2)
@@ -118,7 +134,14 @@ class Telemetry:
 
     def metrics(self):
         with self._lock:
-            return {"scope": "instance", **self._counts}
+            samples = list(self._samples)
+            counts = dict(self._counts)
+            now = int(self._clock())
+            activity = [self._seconds[s] for s in range(now - 59, now + 1)]
+        times = sorted(s["latency"] for s in samples if s["latency"] is not None)
+        return {"scope": "instance", **counts, "samples": samples, "activity": activity,
+                "avg_ms": sum(times) / len(times) if times else None,
+                "p95_ms": times[ceil(.95 * len(times)) - 1] if times else None}
 
     def set_state(self, key, value):
         if key not in STATE:

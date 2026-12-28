@@ -10,7 +10,7 @@ def docker(*args):
 
 
 def image(service):
-    version = "phase4" if service == "orchestrator" else "phase1"
+    version = "phase5" if service == "orchestrator" else "phase1"
     return f"ai-cdn-{service}:{version}"
 
 

@@ -6,6 +6,7 @@ import logging
 import os
 from pathlib import Path
 import secrets
+import socket
 import subprocess
 from tempfile import TemporaryDirectory
 from threading import Thread
@@ -25,7 +26,10 @@ WORKER = Path(__file__).resolve().parents[2] / "CloudflareWorker" / "tests" / "l
 
 
 def start(stack, app, tls=None, port=0):
-    server = make_server("127.0.0.1", port, app, threaded=True, ssl_context=tls)
+    host = "127.0.0.1"
+    if tls and socket.getaddrinfo("localhost", 0, type=socket.SOCK_STREAM)[0][0] == socket.AF_INET6:
+        host = "::1"
+    server = make_server(host, port, app, threaded=True, ssl_context=tls)
     thread = Thread(target=server.serve_forever, kwargs={"poll_interval": .05}, daemon=True)
     thread.start()
     stack.callback(server.server_close)
@@ -82,7 +86,12 @@ def check(url, admin, secondary, restart):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--serve", action="store_true", help="Keep the loopback demo open until Ctrl+C")
+    parser.add_argument("--dashboard", action="store_true", help="Start the React console and local gateway")
+    parser.add_argument("--sample", action="store_true", help="Send 24 real local requests before serving")
+    parser.add_argument("--browser-test", action="store_true", help="Exercise the dashboard in headless Chrome")
     args = parser.parse_args()
+    if args.browser_test:
+        args.dashboard = args.sample = True
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
     with ExitStack() as stack:
         folder = stack.enter_context(TemporaryDirectory())
@@ -92,13 +101,18 @@ def main():
                             ADMIN_API_TOKEN=admin, REQUESTS_CA_BUNDLE=tls[0], NO_PROXY="*",
                             GCS_BUCKET_NAME="", FIRESTORE_PROJECT_ID="", ORIGIN_DELAY_MS="0",
                             ENABLE_CLOUD_PROBES="false"))
-        nodes = {}
+        nodes = {
+            "europe-west3": {"label": "Frankfurt", "deployment_type": "simulated",
+                             "location": {"latitude": 50.11, "longitude": 8.68}},
+            "us-central1": {"label": "Iowa", "deployment_type": "simulated",
+                            "location": {"latitude": 41.26, "longitude": -95.86}},
+        }
         for region, city, lat, lon in [(A, "Mumbai", 19.08, 72.88), (B, "Singapore", 1.35, 103.82)]:
             os.environ["REGION"] = region
             origin_port = start(stack, origin.create_app(), tls)
             os.environ["ORIGIN_URL"] = f"https://localhost:{origin_port}"
             edge_port = start(stack, edge.create_app(), tls)
-            nodes[region] = {"deployment_type": "deployed", "label": city + " (local)",
+            nodes[region] = {"deployment_type": "deployed", "label": city, "environment": "local",
                              "location": {"latitude": lat, "longitude": lon},
                              "edge_url": f"https://localhost:{edge_port}", "origin_url": os.environ["ORIGIN_URL"]}
 
@@ -112,8 +126,14 @@ def main():
             port = start(secondary if region == B else stack, app)
             targets[region] = {"orchestrator_url": f"http://127.0.0.1:{port}", "location": nodes[region]["location"]}
 
+        ui_port = 5173
+        if args.browser_test:
+            with socket.socket() as listener:
+                listener.bind(("127.0.0.1", 0))
+                ui_port = listener.getsockname()[1]
+        origin_url = f"http://localhost:{ui_port}"
         env = {"ADMIN_API_TOKEN": admin, "REGIONS_JSON": json.dumps(targets),
-               "DEV_ORIGIN": os.getenv("DEV_ORIGIN", "http://localhost:5173")}
+               "DEV_ORIGIN": origin_url if args.dashboard else os.getenv("DEV_ORIGIN", origin_url)}
         for key in ("PATH", "SystemRoot", "TEMP", "TMP"):
             if key in os.environ:
                 env[key] = os.environ[key]
@@ -121,11 +141,33 @@ def main():
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE))
         stack.callback(worker.terminate)
         url = "http://127.0.0.1:" + str(int(worker.stdout.readline()))
-        if args.serve:
+        if args.serve or args.dashboard:
+            if args.sample:
+                for key in "abacbbadedabceafaccfeaba":
+                    requests.get(url + "/content/sample-" + key, timeout=25).raise_for_status()
             print("Local demo with synthetic Mumbai geolocation. Press Ctrl+C to stop.")
-            print("Gateway:", url, "\nTemporary local admin bearer token:", admin)
+            if not args.browser_test:
+                print("Gateway:", url, "\nTemporary local admin bearer token:", admin, flush=True)
+            process = worker
+            if args.dashboard:
+                frontend = WORKER.parents[2] / "frontend"
+                public = {k: v for k, v in env.items() if k in ("PATH", "SystemRoot", "TEMP", "TMP")}
+                public["VITE_API_BASE_URL"] = url
+                vite = ["node", "node_modules/vite/bin/vite.js"]
+                if args.browser_test:
+                    output = str(Path(folder) / "dist")
+                    subprocess.run([*vite, "build", "--outDir", output], cwd=frontend, env=public, check=True)
+                    vite.extend(["preview", "--outDir", output])
+                process = stack.enter_context(subprocess.Popen(
+                    [*vite, "--port", str(ui_port), "--strictPort"], cwd=frontend, env=public))
+                stack.callback(process.terminate)
+                if args.browser_test:
+                    subprocess.run(["node", "tests/dashboard.mjs"], cwd=frontend, check=True,
+                                   env={**os.environ, "DASHBOARD_URL": env["DEV_ORIGIN"],
+                                        "TEST_GATEWAY": url}, timeout=150)
+                    return
             try:
-                worker.wait()
+                process.wait()
             except KeyboardInterrupt:
                 pass
         else:

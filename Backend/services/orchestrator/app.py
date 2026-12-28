@@ -100,8 +100,12 @@ def create_app(*, telemetry=None, models=None):
         health.refresh()
         snapshot = health.snapshot()
         down = offline()
+        config = active_config()
         return {"gateway": gateway_context(), "servers": [
             {"region": region, "label": node["label"],
+             "location": node.get("location"), "environment": node.get("environment"),
+             "simulated_cpu_pct": config.get("regional_inputs", {}).get(region, {}).get(
+                 "cpu_load_pct", config.get("cpu_load_pct", 40)),
              "deployment_type": node["deployment_type"], "health": snapshot.get(region),
              "simulated_offline": region in down}
             for region, node in nodes.items()
@@ -131,10 +135,13 @@ def create_app(*, telemetry=None, models=None):
     def events():
         return {"scope": "instance", "events": telemetry.events()}
 
+    @app.post("/api/cache/warm")
     @app.post("/api/cache/invalidate")
     @admin
     def invalidate():
-        data = body("region", "object_id", required=("region",))
+        action = request.path.rsplit("/", 1)[1]
+        required_fields = ("region", "object_id") if action == "warm" else ("region",)
+        data = body("region", "object_id", required=required_fields)
         region = data["region"]
         if not isinstance(region, str) or region not in health.nodes:
             raise InvalidInput("region", "Expected a deployed region")
@@ -144,15 +151,16 @@ def create_app(*, telemetry=None, models=None):
         # A mutation is sent once. Never forward the administrator's credentials.
         try:
             response = requests.post(
-                nodes[region]["edge_url"] + "/edge/admin/invalidate",
+                nodes[region]["edge_url"] + "/edge/admin/" + action,
                 headers={"Authorization": "Bearer " + app.config["INTERNAL_SERVICE_TOKEN"]},
                 json=payload, timeout=app.config["UPSTREAM_TIMEOUT_S"], allow_redirects=False,
             )
             if response.status_code == 200:
+                telemetry.record("cache_events", {"region": region, "event": action, **payload})
                 return response.json()
         except (requests.RequestException, ValueError):
             pass
-        return {"error": "invalidation_failed"}, 502
+        return {"error": "invalidation_failed" if action == "invalidate" else "warming_failed"}, 502
 
     @app.get("/content/<key>")
     def content(key):

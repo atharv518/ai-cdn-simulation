@@ -419,3 +419,19 @@ def test_gateway_attribution_does_not_override_routing_or_enter_telemetry(cluste
     assert "latitude" not in api.get("/api/servers", headers=headers).json["gateway"]["client"]
     headers["X-Preferred-Region"] = "virtual"
     assert api.get("/api/servers", headers=headers).json["gateway"] is None
+
+
+def test_dashboard_metrics_and_cache_warming(cluster):
+    api = cluster.api
+    command = {"region": "a", "object_id": "dashboard"}
+    assert api.post("/api/cache/warm", headers=INTERNAL, json=command).status_code == 401
+    assert api.post("/api/cache/warm", headers=ADMIN, json={"region": "a"}).status_code == 400
+    assert api.post("/api/cache/warm", headers=ADMIN, json=command).json["occupancy"] == 1
+    assert api.get("/content/dashboard").json["cache"] == "hit"
+    api.post("/api/simulation/config", headers=ADMIN, json={"algorithm": "ai_assisted"})
+    api.get("/content/another")
+    metrics = api.get("/api/metrics").json
+    assert metrics["requests"] == sum(metrics["activity"]) == 2
+    assert metrics["origin_requests"] == metrics["cache_hits"] == 1
+    assert metrics["p95_ms"] >= metrics["avg_ms"] >= 0
+    assert metrics["samples"][-1]["prediction"] > 0

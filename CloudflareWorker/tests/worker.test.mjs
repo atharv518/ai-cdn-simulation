@@ -204,3 +204,13 @@ test("the default timeout tolerates a seven-second cold start", async () => {
   assert.equal(result.status, 200);
   assert.equal(calls.length, 1);
 });
+
+test("automatic mode clears the manual stack in one authenticated write", async () => {
+  const {run, change, writes} = fixture();
+  await change(A);
+  await change(B);
+  const res = await run({path: restore, method: "POST", headers: auth, body: '{"automatic":true}'});
+  assert.equal((await res.json()).failover_mode, "auto");
+  assert.equal(writes.length, 3);
+  assert.equal((await (await change()).json()).preferred_region, null);
+});

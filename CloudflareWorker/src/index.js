@@ -120,7 +120,7 @@ async function readBody(request) {
 async function manage(request, env, path, body) {
   const restore = path === RESTORE;
   if (request.method !== "POST" && (restore || request.method !== "GET")) return error("method_not_allowed", 405);
-  let region;
+  let region, automatic = false;
   if (request.method === "POST") {
     let data;
     try {
@@ -128,8 +128,9 @@ async function manage(request, env, path, body) {
     } catch {
       return error("invalid_json", 400);
     }
+    automatic = restore && data?.automatic === true;
     if (!data || typeof data !== "object" || Array.isArray(data) ||
-        Object.keys(data).length !== (restore ? 0 : 1) || (!restore && !REGIONS.includes(data.region))) {
+        Object.keys(data).length !== (restore && !automatic ? 0 : 1) || (!restore && !REGIONS.includes(data.region))) {
       return error("invalid_preference", 400);
     }
     region = data.region;
@@ -138,7 +139,10 @@ async function manage(request, env, path, body) {
     const state = await readState(env.CDN_ROUTING_KV);
     if (request.method === "GET") return stateResponse(state);
     const from = state.preferred;
-    if (restore) {
+    if (automatic) {
+      state.preferred = null;
+      state.previous = [];
+    } else if (restore) {
       state.preferred = state.previous.pop() ?? null;
     } else {
       if (from === region) return stateResponse(state);
