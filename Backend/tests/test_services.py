@@ -1,6 +1,7 @@
 """Exercise actual Flask routes in two virtual regions without network traffic."""
 from collections import Counter
 import json
+import os
 from types import SimpleNamespace
 from unittest.mock import Mock
 from urllib.parse import urlsplit
@@ -251,3 +252,149 @@ def test_missing_models_fall_back_to_traditional(cluster, tmp_path):
 def test_invalid_routing_config(cluster, bad):
     assert cluster.api.post("/api/routing/decision", json=bad).status_code == 400
     assert cluster.api.post("/api/simulation/config", headers=ADMIN, json=bad).status_code == 400
+
+# Phase 3 runs through the same two-region fixture as live content delivery.
+LAB = "/api/simulation/"
+
+
+def test_scenario_library(cluster):
+    api = cluster.api
+    rows = api.get(LAB + "scenarios").json["scenarios"]
+    assert len(rows) == 12
+    results = {}
+    for row in rows:
+        key = row["id"]
+        response = api.post(LAB + "run", headers=ADMIN, json={"scenario": key})
+        assert response.status_code == 200, response.json
+        run = results[key] = response.json
+        assert run["successful"] + sum(run["failures"].values()) == run["samples"] == 200
+        assert run["measured_cloud_rtt_ms"] == {}
+        assert run["source"] == "simulated"
+        assert api.get(LAB + "results/" + run["id"], headers=ADMIN).json["scenario"] == key
+    assert not cluster.calls
+    assert results["normal"]["throughput_rps"] == 20
+    for key in ("low_bandwidth", "high_latency", "congestion", "spike", "origin_slowdown"):
+        assert results[key]["p95_latency_ms"] > results["normal"]["p95_latency_ms"]
+    assert results["high_packet_loss"]["failures"]["packet_loss_drop"] > 0
+    assert results["warm_cache"]["cache_hits"] == 200
+    assert results["cold_cache"]["cache_misses"] > 0
+    for key in ("edge_failure", "outage"):
+        assert results[key]["served_by"] == {"b": 198}
+    assert results["edge_failure"]["preferred_unavailable_samples"] == {"edge": 200, "origin": 0}
+    assert results["outage"]["preferred_unavailable_samples"] == {"edge": 200, "origin": 200}
+    assert results["recovery"]["served_by"] == {"a": 98, "b": 100}
+    assert len(api.get(LAB + "history", headers=ADMIN).json["runs"]) == 12
+    assert api.get(LAB + "results/nope", headers=ADMIN).status_code == 404
+    assert api.get("/api/metrics").json["requests"] == 0
+
+
+def test_profile_and_controls(cluster):
+    api = cluster.api
+
+    def run(**config):
+        return api.post(LAB + "run", headers=ADMIN, json={"config": config}).json
+
+    config = {"algorithm": "ai_assisted", "weights": {"bandwidth": 1},
+              "regional_inputs": {"b": {"bandwidth_mbps": 100}}, "initial_state": "warm"}
+    api.post(LAB + "config", headers=ADMIN, json=config)
+    assert api.post(LAB + "profiles", headers=ADMIN, json={"name": "fast"}).json["config"] == config
+    api.post(LAB + "reset", headers=ADMIN, json={})
+    assert api.get(LAB + "config", headers=ADMIN).json["config"] == {}
+    assert api.get(LAB + "profiles", headers=ADMIN).json["profiles"]["fast"] == config
+    result = api.post(LAB + "run", headers=ADMIN, json={"profile": "fast"}).json
+    assert result["served_by"] == {"b": 200}
+    assert run(initial_state="warm", invalidate=True)["cache_misses"] > 0
+    assert run(capacity=10)["cache_stats"]["a"]["evictions"] > 0
+    assert run(rps=1, ttl_s=10)["cache_stats"]["a"]["expirations"] > 0
+    assert run(availability="offline")["failures"]["offline"] == 200
+    assert run(request_size_bytes=100_000_000)["failures"]["timeout"] == 200
+    assert run(content_size_mb=100, bandwidth_mbps=1, timeout_s=1)["p95_latency_ms"] is None
+    assert run(jitter_ms=0, ttl_s=600, initial_state="warm", request_size_bytes=1000, cpu_load_pct=50,
+               concurrent_users=1, rps=1, processing_delay_ms=0)["simulated_latency_ms"] == 204.16
+    assert run(rps=500, burst_multiplier=10, concurrent_users=1000)["offered_peak_rps"] == 5000
+
+
+def test_live_overrides_and_topology(cluster):
+    api = cluster.api
+    assert len(api.get("/api/topology").json["links"]) == 3
+    api.post(LAB + "failure", headers=ADMIN, json={"region": "a"})
+    assert api.get("/content/x").json["edge_region"] == "b"
+    api.post(LAB + "config", headers=ADMIN, json={"failover_mode": "manual"})
+    assert api.get("/content/x").status_code == 503
+    assert api.post(LAB + "run", headers=ADMIN, json={}).json["failures"]["offline"] == 200
+    api.post(LAB + "recovery", headers=ADMIN, json={"region": "a"})
+    assert api.get("/content/x").json["edge_region"] == "a"
+    cluster.offline.add("edge-b.test")
+    stats = api.get("/api/cache/stats").json["regions"]
+    assert stats["a"]["stats"]["misses"] == 1 and stats["b"]["status"] == 504
+    events = api.get("/api/events", headers=ADMIN).json["events"]
+    assert any(e.get("event") == "recovery" for e in events)
+
+
+def test_lab_guards(cluster, monkeypatch):
+    monkeypatch.delenv("ENABLE_CLOUD_PROBES", raising=False)
+    api = cluster.api
+    for path in ("run", "stop", "reset", "profiles", "config", "failure", "recovery"):
+        assert api.post(LAB + path, headers=INTERNAL, json={}).status_code == 401
+    for args in ({"scenario": []}, {"seed": True}, {"profile": "missing"}, {"probe": True},
+                 {"config": {"invalidate": 1}}, {"config": {"bandwidth_mbps": 0}},
+                 {"config": {"rps": 501}}, {"config": {"bad": 1}}, {"samples": 99999}):
+        assert api.post(LAB + "run", headers=ADMIN, json=args).status_code == 400
+    assert not cluster.calls
+
+
+def test_stop_running_experiment(cluster, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from modules import experiments
+
+    entered, resume = Event(), Event()
+    original = experiments.simulate
+
+    def paused(*args):
+        entered.set()
+        assert resume.wait(5)
+        return original(*args)
+
+    monkeypatch.setattr(experiments, "simulate", paused)
+    api = cluster.api
+    with ThreadPoolExecutor(1) as pool:
+        response = pool.submit(api.application.test_client().post, LAB + "run", headers=ADMIN, json={})
+        assert entered.wait(5)
+        try:
+            assert api.post(LAB + "run", headers=ADMIN, json={}).status_code == 409
+            assert api.post(LAB + "reset", headers=ADMIN, json={}).status_code == 409
+            assert api.post(LAB + "stop", headers=ADMIN, json={}).json["status"] == "stop_requested"
+        finally:
+            resume.set()
+        assert response.result().json["status"] == "stopped"
+    assert api.post(LAB + "stop", headers=ADMIN, json={}).json["status"] == "idle"
+
+
+def test_optional_measurement_is_separate_and_mocked(cluster, monkeypatch):
+    from modules import experiments
+    nodes = json.loads(os.environ["REGIONS_JSON"])
+    nodes["asia-south1"] = nodes.pop("b")
+    monkeypatch.setenv("REGIONS_JSON", json.dumps(nodes))
+    monkeypatch.setenv("ENABLE_CLOUD_PROBES", "true")
+    probe = Mock(return_value=({"service": "edge", "status": "ok", "region": "asia-south1"}, 200))
+    monkeypatch.setattr(experiments, "fetch", probe)
+    api = orchestrator.create_app(telemetry=Telemetry()).test_client()
+    plain = api.post(LAB + "run", headers=ADMIN, json={}).json
+    paired = api.post(LAB + "run", headers=ADMIN, json={"probe": True}).json
+    assert paired["simulated_latency_ms"] == plain["simulated_latency_ms"]
+    assert paired["measured_cloud_rtt_ms"]["asia-south1"] >= 0
+    probe.assert_called_once_with("https://edge-b.test/health", .3)
+
+
+def test_bounded_history_and_remote_fallback():
+    store = Mock()
+    store.recent.return_value = [{"id": "remote", "started_at": "2027"}]
+    telemetry = Telemetry(store)
+    for i in range(102):
+        telemetry.record("simulation_runs", {"id": str(i), "started_at": f"2026-{i:03}"})
+    rows = telemetry.runs()
+    assert len(rows) == 100 and rows[0]["id"] == "remote"
+    store.recent.assert_called_once_with("simulation_runs", 100, .5)
+    store.recent.side_effect = TimeoutError
+    assert telemetry.runs()[-1]["id"] == "2"

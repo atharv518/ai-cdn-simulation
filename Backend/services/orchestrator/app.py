@@ -7,6 +7,7 @@ from modules.ai_prediction import Models
 from modules.anomaly_detection import Monitor
 from modules.auth import admin
 from modules.config import integer, regions, required
+from modules.experiments import register
 from modules.failover import Failover
 from modules.routing_engine import OPTIONS, decide, location, validate_options
 from modules.service import fetch, service
@@ -37,17 +38,17 @@ def create_app(*, telemetry=None, models=None):
         models = Models()
     monitor = Monitor(models, telemetry)
 
-    def active_config():
-        saved = telemetry.get_state("active_config", {})
-        try:
-            return validate_options(saved, health.nodes) if saved else {}
-        except InvalidInput:
-            # Another instance may have saved a region since retired.
-            return {}
+    active_config, offline = register(app, health, telemetry, models)
 
     def route(config):
         health.refresh()
-        return decide(health.nodes, health.snapshot(), config, local, models)
+        snapshot = health.snapshot()
+        preferred = config.get("preferred_region", local)
+        down = offline()
+        for region, state in snapshot.items():
+            if region in down or (config.get("failover_mode") == "manual" and region != preferred):
+                state["healthy"] = False
+        return decide(health.nodes, snapshot, config, local, models)
 
     @app.post("/api/routing/decision")
     def preview():
@@ -68,9 +69,11 @@ def create_app(*, telemetry=None, models=None):
     def servers():
         health.refresh()
         snapshot = health.snapshot()
+        down = offline()
         return {"servers": [
             {"region": region, "label": node["label"],
-             "deployment_type": node["deployment_type"], "health": snapshot.get(region)}
+             "deployment_type": node["deployment_type"], "health": snapshot.get(region),
+             "simulated_offline": region in down}
             for region, node in nodes.items()
         ]}
 
@@ -78,18 +81,25 @@ def create_app(*, telemetry=None, models=None):
     def metrics():
         return telemetry.metrics()
 
-    @app.post("/api/simulation/config")
-    @admin
-    def configure():
-        changes = validate_options(body(*OPTIONS), health.nodes)
-        config = {**active_config(), **changes}
-        persisted = telemetry.set_state("active_config", config)
-        return {"config": config, "scope": "shared" if persisted else "instance"}
+    @app.get("/api/topology")
+    def topology():
+        regions = servers()["servers"]
+        return {"orchestrator": local, "regions": regions,
+                "links": [{"region": r, "path": ["orchestrator", "edge", "origin"],
+                           "deployment_type": n["deployment_type"]} for r, n in nodes.items()]}
 
-    @app.get("/api/simulation/config")
+    @app.get("/api/cache/stats")
+    def cache_stats():
+        stats = {}
+        for region, node in health.nodes.items():
+            data, code = fetch(node["edge_url"] + "/edge/stats", app.config["UPSTREAM_TIMEOUT_S"])
+            stats[region] = {"status": code, "stats": data if code == 200 else None}
+        return {"regions": stats}
+
+    @app.get("/api/events")
     @admin
-    def configuration():
-        return {"config": active_config()}
+    def events():
+        return {"scope": "instance", "events": telemetry.events()}
 
     @app.post("/api/cache/invalidate")
     @admin

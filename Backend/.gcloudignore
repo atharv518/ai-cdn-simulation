@@ -2,6 +2,8 @@
 .venv
 .env
 .env.*
+.secrets/
+**/.secrets/
 **/__pycache__/
 .pytest_cache/
 tests/

@@ -10,7 +10,7 @@ def docker(*args):
 
 
 def image(service):
-    version = "phase2" if service == "orchestrator" else "phase1"
+    version = "phase3" if service == "orchestrator" else "phase1"
     return f"ai-cdn-{service}:{version}"
 
 
@@ -109,6 +109,49 @@ print('AI routing served via A after stopping B')
 """
 
 
+CHECK_LAB = """
+import os, requests, time
+base = 'https://api:8443/api/'
+headers = {'Authorization': 'Bearer ' + os.environ['ADMIN_API_TOKEN']}
+
+def call(path, data=None):
+    response = requests.request('GET' if data is None else 'POST', base + path,
+                                headers=headers, json=data, timeout=8)
+    response.raise_for_status()
+    return response.json()
+
+assert len(call('topology')['regions']) == 2
+assert call('cache/stats')['regions']['a']['status'] == 200
+lab = 'simulation/'
+call(lab + 'reset', {})
+call(lab + 'profiles', {'name': 'test', 'config': {'algorithm': 'ai_assisted'}})
+assert 'test' in call(lab + 'profiles')['profiles']
+scenarios = call(lab + 'scenarios')['scenarios']
+assert len(scenarios) == 12
+times = []
+for scenario in scenarios + [{'id': 'normal'}]:
+    args = {'scenario': scenario['id'], 'profile': 'test'}
+    if len(times) == 12:
+        args['config'] = {'content_size_mb': 100, 'rps': 500, 'concurrent_users': 1000,
+                          'burst_multiplier': 10, 'capacity': 1000, 'cpu_load_pct': 100}
+    start = time.monotonic()
+    result = call(lab + 'run', args)
+    times.append(time.monotonic() - start)
+    assert result['samples'] == 200 and result['algorithm'] == 'ai_assisted'
+    assert result['measured_cloud_rtt_ms'] == {}
+    assert call(lab + 'results/' + result['id'])['status'] == 'completed'
+assert max(times) < 1.5, times
+assert len(call(lab + 'history')['runs']) == 13
+assert call(lab + 'stop', {})['status'] == 'idle'
+assert call(lab + 'failure', {'region': 'a'})['offline'] == ['a']
+assert call('routing/decision', {})['selected_region'] == 'b'
+assert call(lab + 'recovery', {'region': 'a'})['offline'] == []
+assert call(lab + 'config')['offline'] == []
+assert call('events')['events'] and call('metrics')['requests']
+print('12 scenarios + maximum load passed, slowest HTTP run (ms)', round(max(times)*1000, 2))
+"""
+
+
 def run():
     name = "cdn-test-" + secrets.token_hex(6)
     secret = secrets.token_urlsafe()
@@ -127,7 +170,7 @@ def run():
                 GUNICORN_CMD_ARGS=f"--certfile=/tls/{host}.crt --keyfile=/tls/{host}.key",
             )
             flags = [arg for k, v in env.items() for arg in ("-e", f"{k}={v}")]
-            cid = docker("run", "-d", "--network", name, "--network-alias", host,
+            cid = docker("run", "-d", "--memory", "512m", "--network", name, "--network-alias", host,
                          "-v", name + ":/tls:ro", *flags, image(service))
             cleanup.callback(docker, "rm", "-f", cid)
             return cid
@@ -150,6 +193,7 @@ def run():
             print(docker("exec", api, "python", "-c", CHECK, "b"))
             docker("start", edges["a"])
             print(docker("exec", api, "python", "-c", CHECK, "a"))
+            print(docker("exec", api, "python", "-c", CHECK_LAB))
             print(docker("exec", api, "python", "-c", CHECK_AI))
             docker("stop", "-t", "2", edges["b"])
             print(docker("exec", api, "python", "-c", CHECK_FALLBACK))

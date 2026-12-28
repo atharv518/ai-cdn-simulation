@@ -8,7 +8,7 @@ from time import monotonic
 
 COLLECTIONS = {"requests", "edge_metrics", "routing_decisions", "cache_events",
                "anomalies", "failover_events", "simulation_configs", "simulation_runs"}
-STATE = {"active_config", "node_overrides", "run_status"}
+STATE = {"active_config", "node_overrides", "run_status", "profiles"}
 
 
 class Firestore:
@@ -36,6 +36,11 @@ class Firestore:
                       {**increments, "timestamp": firestore.SERVER_TIMESTAMP}, merge=True)
         batch.commit(timeout=timeout, retry=None)
 
+    def recent(self, collection, limit, timeout):
+        query = self.client().collection(collection).order_by(
+            "timestamp", direction="DESCENDING").limit(limit)
+        return [doc.to_dict() for doc in query.stream(timeout=timeout, retry=None)]
+
     def write(self, key, data, timeout):
         from google.cloud import firestore
         self.client().collection("simulation_configs").document(key).set(
@@ -56,6 +61,7 @@ class Telemetry:
         self._clock = clock
         self._state = {}
         self._events = deque(maxlen=200)
+        self._runs = deque(maxlen=100)
         self._counts = Counter(requests=0, failures=0, cache_hits=0)
         self._lock = Lock()
         self._pool = ThreadPoolExecutor(max_workers=4)
@@ -87,10 +93,28 @@ class Telemetry:
         with self._lock:
             self._events.append({**data, "collection": collection,
                                  "timestamp": datetime.now(timezone.utc).isoformat()})
+            if collection == "simulation_runs":
+                self._runs.append(self._events[-1])
             self._counts.update(counts)
         ok, _ = self._call("append", collection, data, counts,
                            timeout=0.5 if collection == "requests" else 2)
         return ok
+
+    def events(self):
+        with self._lock:
+            return list(reversed(self._events))[:100]
+
+    def runs(self):
+        with self._lock:
+            local = list(reversed(self._runs))
+        ok, rows = self._call("recent", "simulation_runs", 100, timeout=.5)
+        if not ok or not isinstance(rows, list):
+            return local
+        merged = {row["id"]: row for row in local}
+        for row in rows:
+            if "id" in row and "started_at" in row:
+                merged.setdefault(row["id"], row)
+        return sorted(merged.values(), key=lambda row: row["started_at"], reverse=True)[:100]
 
     def metrics(self):
         with self._lock:

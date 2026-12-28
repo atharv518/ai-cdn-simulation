@@ -1,7 +1,7 @@
 # AI-Driven CDN Simulation and Intelligent Content Routing System
 
-Mumbai University final-year engineering project. **Phase 2 is ready for local review.**
-The Phase 1 Orchestrator now supports AI-assisted routing and anomaly detection.
+Mumbai University final-year engineering project. **Phase 3 is ready for local review.**
+The Orchestrator supports AI-assisted routing, anomaly detection and 12 bounded simulation scenarios.
 Training and evaluation used synthetic data. Cloud verification remains pending.
 
 **The current development budget is ₹0.** Use local development and testing
@@ -14,6 +14,8 @@ get approval from the project owner before enabling billable services.
 - [Original implementation plan, version 2](docs/sources/Implementation_Plan.txt)
 - [Phase 1 review, test evidence and limitations](docs/phase-1-review.md)
 - [Phase 2 model results, routing example and limitations](docs/phase-2-review.md)
+- [Phase 3 experiments, API examples and test results](docs/phase-3-review.md)
+- [Credentials and configuration by phase](docs/credentials.md)
 - [Backend configuration template](Backend/.env.example)
 
 Use the implementation plan's numbering. Setup and planning precede Phase 1. At the end of each phase, stop to review the implementation and test results before starting the next phase.
@@ -36,6 +38,18 @@ GET /content/<object_id>
 The Orchestrator filters unhealthy regions. Traditional routing uses geographic distance when a simulated client location is configured and otherwise starts with the preferred or local region. AI-assisted routing ranks healthy regions using weighted scores and predicted response times. Both modes can retry a failed content GET in another region. Each response includes the attempted regions and measured HTTP times. Measured durations can include any artificial delay configured at Origin.
 
 The planned Cloud Run targets are Mumbai (`asia-south1`) and Singapore (`asia-southeast1`). Frankfurt and Iowa are simulation examples only. The test regions A and B run on the same Docker host.
+
+## Try all 12 simulations offline
+
+After the Python setup below, run these PowerShell commands from the repository root.
+
+```powershell
+Push-Location Backend
+.\.venv\Scripts\python.exe -m scripts.local_demo
+Pop-Location
+```
+
+The demo calls the Orchestrator in-process and prints simulated latency, cache hit ratio and regional delivery counts. It needs no Docker, API keys, network connections or cloud account. For live service-to-service testing, use the Docker check below.
 
 ## Run locally from VS Code
 
@@ -64,6 +78,8 @@ $env:INTERNAL_SERVICE_TOKEN = "local-demo-only"
 
 Open [the health endpoint](http://127.0.0.1:8080/health) or [a sample CDN object](http://127.0.0.1:8080/origin/content/demo) to see the JSON response. Use `Ctrl+C` in either terminal to stop that server.
 
+For reusable local values, copy `Backend/.env.example` to `Backend/.env` and fill in the relevant settings. Flask loads the file when you start it from `Backend` after installing the current requirements. Start in a fresh terminal so old environment overrides do not take precedence. See the [credential guide](docs/credentials.md#using-any-ide) for the IDE setup.
+
 For the complete Origin, Edge and Orchestrator flow, start Docker Desktop and run the [Docker integration test](#run-the-tests). It exercises caching, AI routing and failover, and removes the temporary test containers afterward.
 
 ## Run the tests
@@ -85,11 +101,11 @@ With a running Docker engine, build from the repository root and test the packag
 ```sh
 docker build -t ai-cdn-origin:phase1 -f Backend/services/origin/Dockerfile Backend
 docker build -t ai-cdn-edge:phase1 -f Backend/services/edge/Dockerfile Backend
-docker build -t ai-cdn-orchestrator:phase2 -f Backend/services/orchestrator/Dockerfile Backend
+docker build -t ai-cdn-orchestrator:phase3 -f Backend/services/orchestrator/Dockerfile Backend
 python Backend/tests/docker_smoke.py
 ```
 
-The smoke test creates a temporary internal Docker network and volume, runs two Origins, two Edges and an Orchestrator, then removes the test resources. It publishes no ports. Images remain available for repeat tests. Expect traditional delivery through A, B and A, followed by AI-assisted selection of B, an anomaly alert and successful delivery through A when B stops.
+The smoke test creates a temporary internal Docker network and volume, runs two Origins, two Edges and an Orchestrator, then removes the test resources. It publishes no ports. It also runs all 12 scenarios plus a maximum-load experiment under a 512 MiB limit per container. Images remain available for repeat tests. Expect traditional delivery through A, B and A, followed by AI-assisted selection of B, an anomaly alert and successful delivery through A when B stops.
 
 Optional GCS image check in PowerShell:
 
@@ -100,4 +116,4 @@ Get-Content -Raw Backend/tests/storage_smoke.py | docker run --rm --network none
 
 ## Scope
 
-The active backend lives in `Backend/modules`, `Backend/services` and `Backend/ai`. The simulator, remaining REST APIs, Cloudflare Worker, React dashboard, Cloud Build and deployment scripts are future phases. The current `frontend/` directory contains the starter application. The empty build and deployment files are placeholders.
+The active backend lives in `Backend/modules`, `Backend/services` and `Backend/ai`. The Phase 3 simulator and REST APIs run in the Orchestrator. The Cloudflare Worker, React dashboard, Cloud Build and deployment scripts are future phases. The current `frontend/` directory contains the starter application. The empty build and deployment files are placeholders.
