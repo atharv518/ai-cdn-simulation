@@ -1,6 +1,7 @@
 # AI-Driven CDN Simulation and Intelligent Content Routing System
 
-Mumbai University final-year engineering project. **Phase 3 is ready for local review.**
+Mumbai University final-year engineering project. **Phase 4 is ready for local review.**
+The gateway selects a regional Orchestrator and supports automatic failover and manual preferences.
 The Orchestrator supports AI-assisted routing, anomaly detection and 12 bounded simulation scenarios.
 Training and evaluation used synthetic data. Cloud verification remains pending.
 
@@ -15,6 +16,7 @@ get approval from the project owner before enabling billable services.
 - [Phase 1 review, test evidence and limitations](docs/phase-1-review.md)
 - [Phase 2 model results, routing example and limitations](docs/phase-2-review.md)
 - [Phase 3 experiments, API examples and test results](docs/phase-3-review.md)
+- [Phase 4 gateway, failover controls and local test results](docs/phase-4-review.md)
 - [Credentials and configuration by phase](docs/credentials.md)
 - [Backend configuration template](Backend/.env.example)
 
@@ -24,6 +26,8 @@ Use the implementation plan's numbering. Setup and planning precede Phase 1. At 
 
 ```text
 GET /content/<object_id>
+           |
+     Worker gateway ---- approximate location / manual KV preference
            |
      Orchestrator  ---- health probes ----> configured regional services
            |       ---- best effort -----> Firestore / instance memory
@@ -38,6 +42,31 @@ GET /content/<object_id>
 The Orchestrator filters unhealthy regions. Traditional routing uses geographic distance when a simulated client location is configured and otherwise starts with the preferred or local region. AI-assisted routing ranks healthy regions using weighted scores and predicted response times. Both modes can retry a failed content GET in another region. Each response includes the attempted regions and measured HTTP times. Measured durations can include any artificial delay configured at Origin.
 
 The planned Cloud Run targets are Mumbai (`asia-south1`) and Singapore (`asia-southeast1`). Frankfurt and Iowa are simulation examples only. The test regions A and B run on the same Docker host.
+
+## Run the Phase 4 gateway locally
+
+Use Node.js 24 and the existing Python environment from the test setup below.
+The Worker needs no npm install. From the repository root in PowerShell, run
+
+```powershell
+node --test CloudflareWorker/tests/worker.test.mjs
+Push-Location Backend
+.\.venv\Scripts\python.exe -m scripts.gateway_demo
+Pop-Location
+```
+
+This runs an automated end-to-end check and stops the servers. To explore the system yourself, run
+
+```powershell
+Push-Location Backend
+.\.venv\Scripts\python.exe -m scripts.gateway_demo --serve
+Pop-Location
+```
+
+Open the printed gateway URL with `/content/demo` or `/api/topology` appended. Press Ctrl+C to stop.
+The demo uses a temporary admin token, synthetic Mumbai client metadata, in-memory KV and six
+loopback Flask services. It needs no Docker, Wrangler, cloud account or deployment credentials.
+See the [manual routing commands](docs/phase-4-review.md#try-manual-routing).
 
 ## Try all 12 simulations offline
 
@@ -101,7 +130,7 @@ With a running Docker engine, build from the repository root and test the packag
 ```sh
 docker build -t ai-cdn-origin:phase1 -f Backend/services/origin/Dockerfile Backend
 docker build -t ai-cdn-edge:phase1 -f Backend/services/edge/Dockerfile Backend
-docker build -t ai-cdn-orchestrator:phase3 -f Backend/services/orchestrator/Dockerfile Backend
+docker build -t ai-cdn-orchestrator:phase4 -f Backend/services/orchestrator/Dockerfile Backend
 python Backend/tests/docker_smoke.py
 ```
 
@@ -116,4 +145,4 @@ Get-Content -Raw Backend/tests/storage_smoke.py | docker run --rm --network none
 
 ## Scope
 
-The active backend lives in `Backend/modules`, `Backend/services` and `Backend/ai`. The Phase 3 simulator and REST APIs run in the Orchestrator. The Cloudflare Worker, React dashboard, Cloud Build and deployment scripts are future phases. The current `frontend/` directory contains the starter application. The empty build and deployment files are placeholders.
+The active backend lives in `Backend/modules`, `Backend/services` and `Backend/ai`. The simulator and REST APIs run in the Orchestrator. The gateway lives in `CloudflareWorker/src/index.js`. The React dashboard, Cloud Build and deployment scripts remain future phases. The current `frontend/` directory contains the starter application.

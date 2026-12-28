@@ -6,3 +6,6 @@
 .dev.vars.*
 !.dev.vars.example
 .secrets/
+
+# Local Worker state
+CloudflareWorker/.wrangler/

@@ -1,0 +1,16 @@
+name = "ai-cdn-gateway"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+workers_dev = false
+
+[vars]
+UPSTREAM_TIMEOUT_MS = "10000"
+FIREBASE_ORIGIN = ""
+DEV_ORIGIN = ""
+# Supply the two trusted HTTPS endpoints at deployment. Empty URLs fail closed.
+REGIONS_JSON = '{"asia-south1":{"orchestrator_url":"","location":{"latitude":19.08,"longitude":72.88}},"asia-southeast1":{"orchestrator_url":"","location":{"latitude":1.35,"longitude":103.82}}}'
+
+[[kv_namespaces]]
+binding = "CDN_ROUTING_KV"
+# Local placeholder only. Replace with the assigned namespace ID in Phase 6.
+id = "00000000000000000000000000000000"

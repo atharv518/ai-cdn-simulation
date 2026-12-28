@@ -1,2 +1,4 @@
-# Phase 4 local Worker testing. Match the local Orchestrator admin token.
+# Local development only. Match the two local Orchestrators and use a distinct internal token.
 ADMIN_API_TOKEN=
+DEV_ORIGIN=http://localhost:5173
+REGIONS_JSON='{"asia-south1":{"orchestrator_url":"http://127.0.0.1:8081","location":{"latitude":19.08,"longitude":72.88}},"asia-southeast1":{"orchestrator_url":"http://127.0.0.1:8082","location":{"latitude":1.35,"longitude":103.82}}}'

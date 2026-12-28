@@ -1,7 +1,9 @@
 import os
 from time import monotonic
+from urllib.parse import unquote
 
 import requests
+from flask import request
 
 from modules.ai_prediction import Models
 from modules.anomaly_detection import Monitor
@@ -40,6 +42,34 @@ def create_app(*, telemetry=None, models=None):
 
     active_config, offline = register(app, health, telemetry, models)
 
+    def gateway_context():
+        # Attribution only. Direct callers can also send headers. Never authorize,
+        # change regional health or override the simulation based on these fields.
+        headers = request.headers
+        preferred = headers.get("X-Preferred-Region")
+        mode = headers.get("X-Failover-Mode")
+        if preferred not in health.nodes or mode not in ("auto", "manual"):
+            return None
+        context = {"preferred_region": preferred, "failover_mode": mode,
+                   "orchestrator_region": local, "failover": preferred != local,
+                   "kv_consistency": "eventual", "propagation_estimate_s": 60}
+        if headers.get("X-Geo-Accuracy") != "approximate-ip":
+            return context
+        client = {"accuracy": "approximate-ip"}
+        for key in ("country", "city", "region", "timezone"):
+            value = unquote(headers.get("X-Client-" + key, ""))
+            if value and len(value) <= 100 and value.isprintable():
+                client[key] = value
+        try:
+            coords = {k: float(headers.get("X-Client-" + k, "")) for k in ("latitude", "longitude")}
+            client.update(location(coords))
+        except ValueError:
+            pass
+        colo = headers.get("X-CF-Colo", "")
+        context["colo"] = colo if len(colo) == 3 and colo.isascii() and colo.isalpha() else None
+        context["client"] = client
+        return context
+
     def route(config):
         health.refresh()
         snapshot = health.snapshot()
@@ -70,7 +100,7 @@ def create_app(*, telemetry=None, models=None):
         health.refresh()
         snapshot = health.snapshot()
         down = offline()
-        return {"servers": [
+        return {"gateway": gateway_context(), "servers": [
             {"region": region, "label": node["label"],
              "deployment_type": node["deployment_type"], "health": snapshot.get(region),
              "simulated_offline": region in down}
@@ -83,8 +113,8 @@ def create_app(*, telemetry=None, models=None):
 
     @app.get("/api/topology")
     def topology():
-        regions = servers()["servers"]
-        return {"orchestrator": local, "regions": regions,
+        snapshot = servers()
+        return {"orchestrator": local, "regions": snapshot["servers"], "gateway": snapshot["gateway"],
                 "links": [{"region": r, "path": ["orchestrator", "edge", "origin"],
                            "deployment_type": n["deployment_type"]} for r, n in nodes.items()]}
 
@@ -153,6 +183,7 @@ def create_app(*, telemetry=None, models=None):
                      failover=selected is not None and (len(attempts) > 1 or excluded))
         telemetry.record("requests", {**trace, **training, "object_id": key, "status": status,
                                       "cache": result.get("cache")})
-        return {**result, "routing": trace}, status
+        # Keep approximate client location out of persistent request telemetry.
+        return {**result, "routing": {**trace, "gateway": gateway_context()}}, status
 
     return app

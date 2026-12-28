@@ -398,3 +398,24 @@ def test_bounded_history_and_remote_fallback():
     store.recent.assert_called_once_with("simulation_runs", 100, .5)
     store.recent.side_effect = TimeoutError
     assert telemetry.runs()[-1]["id"] == "2"
+
+
+def test_gateway_attribution_does_not_override_routing_or_enter_telemetry(cluster):
+    headers = {"X-Preferred-Region": "b", "X-Failover-Mode": "manual",
+               "X-Geo-Accuracy": "approximate-ip", "X-Client-City": "S%C3%A3o Paulo",
+               "X-Client-Latitude": "1.25", "X-Client-Longitude": "30", "X-CF-Colo": "GRU"}
+    api = cluster.api
+    assert api.get("/api/topology").json["gateway"] is None
+    context = api.get("/api/servers", headers=headers).json["gateway"]
+    assert context == api.get("/api/topology", headers=headers).json["gateway"]
+    assert context["client"]["city"] == "São Paulo"
+    assert context["client"]["latitude"] == 1.25
+    assert context["failover"] and context["orchestrator_region"] == "a"
+    content = api.get("/content/demo", headers=headers).json
+    assert content["routing"]["gateway"] == context and content["edge_region"] == "a"
+    assert "gateway" not in cluster.store.append.call_args.args[1]
+    assert api.get("/api/simulation/config", headers=headers).status_code == 401
+    headers["X-Client-Latitude"] = "nan"
+    assert "latitude" not in api.get("/api/servers", headers=headers).json["gateway"]["client"]
+    headers["X-Preferred-Region"] = "virtual"
+    assert api.get("/api/servers", headers=headers).json["gateway"] is None
