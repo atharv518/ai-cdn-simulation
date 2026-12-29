@@ -1,0 +1,218 @@
+# Local multi-container stack over internal TLS with published localhost ports.
+# Run: docker compose up --build
+# Inspect Orchestrator at https://localhost:8443/health (accept self-signed dev cert or use -k with curl).
+
+services:
+  tls-init:
+    build:
+      context: ./Backend
+      dockerfile: services/origin/Dockerfile
+    user: "0:0"
+    entrypoint: ["python", "-c"]
+    command:
+      - |
+        from pathlib import Path
+        from werkzeug.serving import make_ssl_devcert
+        certs = []
+        for host in ("origin-a", "edge-a", "origin-b", "edge-b", "orchestrator-a"):
+            cert, key = make_ssl_devcert(f"/tls/{host}", host=host)
+            certs.append(Path(cert).read_text())
+            Path(cert).chmod(0o644)
+            Path(key).chmod(0o644)
+        Path("/tls/trust.pem").write_text("".join(certs))
+        Path("/tls/trust.pem").chmod(0o644)
+    volumes:
+      - tls-certs:/tls
+
+  origin-a:
+    build:
+      context: ./Backend
+      dockerfile: services/origin/Dockerfile
+    depends_on:
+      tls-init:
+        condition: service_completed_successfully
+    environment:
+      PORT: "8443"
+      REGION: asia-south1
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-local-docker-internal-token}
+      ORIGIN_DELAY_MS: ${ORIGIN_DELAY_MS:-0}
+    command:
+      [
+        "gunicorn",
+        "--bind",
+        "0.0.0.0:8443",
+        "--certfile",
+        "/tls/origin-a.crt",
+        "--keyfile",
+        "/tls/origin-a.key",
+        "--workers",
+        "1",
+        "--threads",
+        "8",
+        "--timeout",
+        "60",
+        "services.origin.app:create_app()",
+      ]
+    ports:
+      - "8444:8443"
+    volumes:
+      - tls-certs:/tls:ro
+
+  origin-b:
+    build:
+      context: ./Backend
+      dockerfile: services/origin/Dockerfile
+    depends_on:
+      tls-init:
+        condition: service_completed_successfully
+    environment:
+      PORT: "8443"
+      REGION: asia-southeast1
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-local-docker-internal-token}
+      ORIGIN_DELAY_MS: ${ORIGIN_DELAY_MS:-0}
+    command:
+      [
+        "gunicorn",
+        "--bind",
+        "0.0.0.0:8443",
+        "--certfile",
+        "/tls/origin-b.crt",
+        "--keyfile",
+        "/tls/origin-b.key",
+        "--workers",
+        "1",
+        "--threads",
+        "8",
+        "--timeout",
+        "60",
+        "services.origin.app:create_app()",
+      ]
+    ports:
+      - "8445:8443"
+    volumes:
+      - tls-certs:/tls:ro
+
+  edge-a:
+    build:
+      context: ./Backend
+      dockerfile: services/edge/Dockerfile
+    depends_on:
+      tls-init:
+        condition: service_completed_successfully
+      origin-a:
+        condition: service_started
+    environment:
+      PORT: "8443"
+      REGION: asia-south1
+      ORIGIN_URL: https://origin-a:8443
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-local-docker-internal-token}
+      CACHE_CAPACITY: ${CACHE_CAPACITY:-100}
+      CACHE_TTL_S: ${CACHE_TTL_S:-60}
+      REQUESTS_CA_BUNDLE: /tls/trust.pem
+      NO_PROXY: "*"
+    command:
+      [
+        "gunicorn",
+        "--bind",
+        "0.0.0.0:8443",
+        "--certfile",
+        "/tls/edge-a.crt",
+        "--keyfile",
+        "/tls/edge-a.key",
+        "--workers",
+        "1",
+        "--threads",
+        "8",
+        "--timeout",
+        "60",
+        "services.edge.app:create_app()",
+      ]
+    ports:
+      - "8441:8443"
+    volumes:
+      - tls-certs:/tls:ro
+
+  edge-b:
+    build:
+      context: ./Backend
+      dockerfile: services/edge/Dockerfile
+    depends_on:
+      tls-init:
+        condition: service_completed_successfully
+      origin-b:
+        condition: service_started
+    environment:
+      PORT: "8443"
+      REGION: asia-southeast1
+      ORIGIN_URL: https://origin-b:8443
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-local-docker-internal-token}
+      CACHE_CAPACITY: ${CACHE_CAPACITY:-100}
+      CACHE_TTL_S: ${CACHE_TTL_S:-60}
+      REQUESTS_CA_BUNDLE: /tls/trust.pem
+      NO_PROXY: "*"
+    command:
+      [
+        "gunicorn",
+        "--bind",
+        "0.0.0.0:8443",
+        "--certfile",
+        "/tls/edge-b.crt",
+        "--keyfile",
+        "/tls/edge-b.key",
+        "--workers",
+        "1",
+        "--threads",
+        "8",
+        "--timeout",
+        "60",
+        "services.edge.app:create_app()",
+      ]
+    ports:
+      - "8442:8443"
+    volumes:
+      - tls-certs:/tls:ro
+
+  orchestrator-a:
+    build:
+      context: ./Backend
+      dockerfile: services/orchestrator/Dockerfile
+    depends_on:
+      tls-init:
+        condition: service_completed_successfully
+      edge-a:
+        condition: service_started
+      edge-b:
+        condition: service_started
+    environment:
+      PORT: "8443"
+      REGION: asia-south1
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-local-docker-internal-token}
+      ADMIN_API_TOKEN: ${ADMIN_API_TOKEN:-local-docker-admin-token}
+      UPSTREAM_TIMEOUT_S: "15"
+      REQUESTS_CA_BUNDLE: /tls/trust.pem
+      NO_PROXY: "*"
+      REGIONS_JSON: '{"asia-south1":{"label":"Mumbai","deployment_type":"deployed","location":{"latitude":19.08,"longitude":72.88},"edge_url":"https://edge-a:8443","origin_url":"https://origin-a:8443"},"asia-southeast1":{"label":"Singapore","deployment_type":"deployed","location":{"latitude":1.35,"longitude":103.82},"edge_url":"https://edge-b:8443","origin_url":"https://origin-b:8443"},"europe-west3":{"label":"Frankfurt","deployment_type":"simulated","location":{"latitude":50.11,"longitude":8.68}},"us-central1":{"label":"Iowa","deployment_type":"simulated","location":{"latitude":41.26,"longitude":-95.86}}}'
+    command:
+      [
+        "gunicorn",
+        "--bind",
+        "0.0.0.0:8443",
+        "--certfile",
+        "/tls/orchestrator-a.crt",
+        "--keyfile",
+        "/tls/orchestrator-a.key",
+        "--workers",
+        "1",
+        "--threads",
+        "8",
+        "--timeout",
+        "60",
+        "services.orchestrator.app:create_app()",
+      ]
+    ports:
+      - "8443:8443"
+    volumes:
+      - tls-certs:/tls:ro
+
+volumes:
+  tls-certs:

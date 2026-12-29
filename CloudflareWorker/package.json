@@ -2,5 +2,11 @@
   "name": "ai-cdn-gateway",
   "private": true,
   "type": "module",
-  "scripts": { "test": "node --test tests/worker.test.mjs" }
+  "scripts": {
+    "dev": "wrangler dev",
+    "test": "node --test tests/worker.test.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
 }

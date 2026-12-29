@@ -1,15 +1,3 @@
-# Base (Origin, Edge, Orchestrator)
-Flask[dotenv]==3.1.3
-gunicorn>=23,<27
-requests==2.34.2
-
-# AI / ML (Orchestrator)
-scikit-learn==1.8.0
-joblib==1.5.3
-numpy==2.4.6
-
-# Cloud / Telemetry (Orchestrator)
-google-cloud-firestore>=2.19,<3
-
-# Testing / Dev
+# Full local development & test environment
+-r requirements-orchestrator.txt
 pytest>=9,<10

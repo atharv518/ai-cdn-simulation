@@ -1,0 +1,6 @@
+# Orchestrator runtime (AI/ML + Firestore telemetry)
+-r requirements-base.txt
+scikit-learn==1.8.0
+joblib==1.5.3
+numpy==2.4.6
+google-cloud-firestore>=2.19,<3

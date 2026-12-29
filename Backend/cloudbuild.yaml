@@ -1,0 +1,47 @@
+# Build Origin, Edge, and Orchestrator images from the Backend/ root build context.
+# Submit from repository root:
+#   gcloud builds submit Backend --config Backend/cloudbuild.yaml
+
+substitutions:
+  _AR_LOCATION: asia-south1
+  _AR_REPO: ai-cdn-simulation
+  _TAG: latest
+  _ENABLE_GCS: "false"
+
+steps:
+  - name: gcr.io/cloud-builders/docker
+    id: build-origin
+    args:
+      - build
+      - --build-arg
+      - ENABLE_GCS=${_ENABLE_GCS}
+      - -t
+      - ${_AR_LOCATION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/cdn-origin:${_TAG}
+      - -f
+      - services/origin/Dockerfile
+      - .
+
+  - name: gcr.io/cloud-builders/docker
+    id: build-edge
+    args:
+      - build
+      - -t
+      - ${_AR_LOCATION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/cdn-edge:${_TAG}
+      - -f
+      - services/edge/Dockerfile
+      - .
+
+  - name: gcr.io/cloud-builders/docker
+    id: build-orchestrator
+    args:
+      - build
+      - -t
+      - ${_AR_LOCATION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/cdn-orchestrator:${_TAG}
+      - -f
+      - services/orchestrator/Dockerfile
+      - .
+
+images:
+  - ${_AR_LOCATION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/cdn-origin:${_TAG}
+  - ${_AR_LOCATION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/cdn-edge:${_TAG}
+  - ${_AR_LOCATION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/cdn-orchestrator:${_TAG}
