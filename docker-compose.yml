@@ -6,7 +6,8 @@ services:
   tls-init:
     build:
       context: ./Backend
-      dockerfile: services/origin/Dockerfile
+      # Werkzeug certificate generation needs cryptography, absent from the lean Origin.
+      dockerfile: services/orchestrator/Dockerfile
     user: "0:0"
     entrypoint: ["python", "-c"]
     command:
@@ -54,7 +55,7 @@ services:
         "services.origin.app:create_app()",
       ]
     ports:
-      - "8444:8443"
+      - "127.0.0.1:8444:8443"
     volumes:
       - tls-certs:/tls:ro
 
@@ -88,7 +89,7 @@ services:
         "services.origin.app:create_app()",
       ]
     ports:
-      - "8445:8443"
+      - "127.0.0.1:8445:8443"
     volumes:
       - tls-certs:/tls:ro
 
@@ -128,7 +129,7 @@ services:
         "services.edge.app:create_app()",
       ]
     ports:
-      - "8441:8443"
+      - "127.0.0.1:8441:8443"
     volumes:
       - tls-certs:/tls:ro
 
@@ -168,7 +169,7 @@ services:
         "services.edge.app:create_app()",
       ]
     ports:
-      - "8442:8443"
+      - "127.0.0.1:8442:8443"
     volumes:
       - tls-certs:/tls:ro
 
@@ -210,7 +211,7 @@ services:
         "services.orchestrator.app:create_app()",
       ]
     ports:
-      - "8443:8443"
+      - "127.0.0.1:8443:8443"
     volumes:
       - tls-certs:/tls:ro
 

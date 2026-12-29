@@ -31,8 +31,16 @@ def test_training_and_new_workload(tmp_path, models):
     x, y, _ = synthetic(np.random.default_rng(125), 1000)
     records = [dict(zip(FEATURES, row)) for row in x]
     estimates = np.array(reloaded.predict(records))
+    # Test seeded reproducibility on the same platform, independently of the shipped model.
+    repeat = tmp_path / "repeat"
+    train(repeat, seed=metadata["seed"])
+    np.testing.assert_allclose(estimates, Models(repeat).predict(records), rtol=1e-5)
     if models.metadata["dataset_source"] == "synthetic" and models.metadata["seed"] == metadata["seed"]:
-        np.testing.assert_allclose(estimates, models.predict(records), rtol=1e-5)
+        # Numerical differences across platforms can change a few tree splits.
+        # Bound both the fraction of changed predictions and the worst-case drift.
+        packaged = models.predict(records)
+        assert np.mean(np.isclose(estimates, packaged, rtol=1e-5)) >= 0.99
+        np.testing.assert_allclose(estimates, packaged, rtol=0.01)
     assert estimates.std() > 0 and np.all(estimates > 0)
     assert np.mean(abs(y - estimates)) < np.mean(abs(y - np.median(y)))
     assert np.median(abs(y - estimates)) < 150
